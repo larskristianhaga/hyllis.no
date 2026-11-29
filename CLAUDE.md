@@ -114,7 +114,7 @@ Secrets i Fly.io, fordelt på de to appene:
 
 ## Driftsnotater
 
-- Deploy (`.github/workflows/fly-deploy.yml`) kjører API-et først (`fly.api.toml`, `--no-public-ips`), så web-appen (`fly.toml`)
+- Deploy (`.github/workflows/fly-deploy.yml`) kjører API-et først (`fly.api.toml`, `--no-public-ips`), så web-appen (`fly.toml`). Hver app har sitt eget app-scopede deploy-token som GitHub-secret: `FLY_API_TOKEN_API` (hyllis-api) og `FLY_API_TOKEN` (hyllis)
 - Ingen av appene har lokal persistent state – all data i Postgres/Redis, så appen kan restartes/skaleres fritt
 - Ingen Fly Volume nødvendig
 - `DATABASE_URL` peker til ekstern Supabase-instans

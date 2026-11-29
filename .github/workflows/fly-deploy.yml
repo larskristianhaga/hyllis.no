@@ -26,10 +26,12 @@ jobs:
         uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
 
       # The API goes first so the web app never runs against an older API.
+      # Each app has its own app-scoped deploy token (fly tokens create
+      # deploy -a <app>), so a leaked token can only deploy that one app.
       - name: "Deploy API to Fly.io"
         run: flyctl deploy --remote-only --config fly.api.toml --no-public-ips
         env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_API }}
 
       - name: "Deploy web app to Fly.io"
         run: flyctl deploy --remote-only --config fly.toml
