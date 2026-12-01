@@ -55,6 +55,18 @@ func TestMigrationsUpAndDown(t *testing.T) {
 		}
 	}
 
+	// Every table in public must have RLS on, or Supabase exposes it to the
+	// anon key via its REST API.
+	for _, table := range []string{"users", "books", "library_entries", "bun_migrations", "bun_migration_locks"} {
+		var rls bool
+		if err := pool.QueryRowContext(ctx, `SELECT relrowsecurity FROM pg_class WHERE oid = ?::regclass`, table).Scan(&rls); err != nil {
+			t.Fatalf("check rls on %s: %v", table, err)
+		}
+		if !rls {
+			t.Errorf("expected row level security enabled on %q", table)
+		}
+	}
+
 	if _, err := migrator.Rollback(ctx); err != nil {
 		t.Fatalf("apply down migrations: %v", err)
 	}
