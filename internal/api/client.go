@@ -42,6 +42,28 @@ func (c *Client) Lookup(ctx context.Context, token, isbn string) (*book.Book, er
 	return &b, c.do(ctx, token, http.MethodGet, "/v1/lookup/"+url.PathEscape(isbn), nil, &b)
 }
 
+// Warm sends an unauthenticated GET /health so a stopped API machine is
+// started before the user's first lookup. Fly's proxy starts a stopped
+// machine on any request, so the response itself does not matter. It
+// returns an error only when the API could not be reached or did not
+// answer 2xx.
+func (c *Client) Warm(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/health", nil)
+	if err != nil {
+		return fmt.Errorf("api: build request: %w", err)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("api: GET /health: %w", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("api: GET /health: status %d", resp.StatusCode)
+	}
+	return nil
+}
+
 func (c *Client) do(ctx context.Context, token, method, path string, body, out any) error {
 	var rd io.Reader
 	if body != nil {

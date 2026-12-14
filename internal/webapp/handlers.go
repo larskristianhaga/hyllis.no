@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/larskristianhaga/hyllis.no/internal/api"
 	"github.com/larskristianhaga/hyllis.no/internal/auth"
@@ -22,7 +23,13 @@ import (
 // route to the external book providers; it saves nothing.
 type LookupAPI interface {
 	Lookup(ctx context.Context, token, isbn string) (*book.Book, error)
+	// Warm wakes the API (GET /health) without waiting on a lookup.
+	Warm(ctx context.Context) error
 }
+
+// warmTimeout bounds the background wake-up call fired from the scan page.
+// Fly normally starts a stopped machine in a second or two.
+const warmTimeout = 10 * time.Second
 
 // handlers wires the HTML routes to the template renderer, the user's
 // bookshelf (Postgres, via shelf.Service), the lookup API and the Supabase
@@ -184,7 +191,25 @@ func (h *handlers) displayName(r *http.Request) string {
 }
 
 func (h *handlers) scanPage(w http.ResponseWriter, r *http.Request) {
+	h.warmLookup()
 	h.render.Page(w, r, "scan", nil)
+}
+
+// warmLookup wakes the lookup API in the background when the scan page
+// opens, so the first scanned ISBN does not wait for a stopped machine to
+// start. The page never waits for it, and the call outlives the request.
+// Failures are only logged: the lookup itself still works, just slower.
+func (h *handlers) warmLookup() {
+	if h.lookup == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), warmTimeout)
+		defer cancel()
+		if err := h.lookup.Warm(ctx); err != nil {
+			h.log.Warn("scan: warming lookup API failed", "error", err)
+		}
+	}()
 }
 
 // libraryPage backs both GET /library and its alias GET /books. Optional

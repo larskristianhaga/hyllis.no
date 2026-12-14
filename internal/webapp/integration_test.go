@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -195,5 +196,33 @@ func TestWebAppWithLookupAPI(t *testing.T) {
 	back, err := h.shelf.GetByISBN(context.Background(), "u1", "9788202000001")
 	if err != nil || back.Status != library.StatusRead || back.Notes != "Fin" {
 		t.Fatalf("re-imported entry = %+v, %v", back, err)
+	}
+}
+
+// warmSpy records Warm calls; lookups are not used by the scan page.
+type warmSpy struct{ warmed chan struct{} }
+
+func (warmSpy) Lookup(context.Context, string, string) (*book.Book, error) {
+	return nil, errors.New("not used")
+}
+
+func (s warmSpy) Warm(context.Context) error {
+	s.warmed <- struct{}{}
+	return nil
+}
+
+func TestScanPageWarmsLookupAPI(t *testing.T) {
+	h := newStack(t)
+	spy := warmSpy{warmed: make(chan struct{}, 1)}
+	h.lookup = spy
+
+	rec := call(h.scanPage, "GET", "/scan", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("scan page: %d", rec.Code)
+	}
+	select {
+	case <-spy.warmed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("opening the scan page should wake the lookup API")
 	}
 }
