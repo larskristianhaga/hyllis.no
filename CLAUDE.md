@@ -35,18 +35,18 @@ Bruk **Supabase Auth** for registrering/innlogging – ikke bygg egen JWT-løsni
 Ved skanning av ny ISBN, følg denne rekkefølgen strengt:
 
 1. Sjekk Redis-cache (`isbn:<isbn13>`) først – dette skjer alltid sekvensielt og først, aldri parallelt med noe annet
-2. Ved miss: spør **Google Books API**, **Open Library API**, **Nasjonalbibliotekets søke-API** (`nb.no/services/search/v2`) **bibliotekenes.no** (`bibliotekenes.no/api/e-commerce/search/bibsent-suggestions?query=<isbn13>`, Biblioteksentralens produktsøk) og **Norli** (`POST norli.no/graphql`, Magento-butikkens GraphQL, `products(filter: {sku: {eq: <isbn13>}})` – SKU er ISBN-en; udokumentert, feltnavnene er lest ut av skjemaet) **parallelt** (goroutines) – ikke sekvensielt. Prioritetsrekkefølgen Google Books > Open Library > NB > bibliotekenes.no > Norli er likevel bindende for *hvilket svar som vinner*: når alle har svart, velges første treff i den rekkefølgen uansett hvilken goroutine som faktisk fullførte først. Dette er implementert i `internal/lookup.Service.Resolve` (kalt fra oppslags-API-ets `GET /v1/lookup/{isbn}`) – endre ikke til strengt sekvensielt uten å diskutere med bruker, det var en explisitt ytelses-motivert endring
+2. Ved miss: spør **Google Books API**, **Open Library API**, **Nasjonalbibliotekets søke-API** (`nb.no/services/search/v2`) **bibliotekenes.no** (`bibliotekenes.no/api/e-commerce/search/bibsent-suggestions?query=<isbn13>`, Biblioteksentralens produktsøk), **Norli** (`POST norli.no/graphql`, Magento-butikkens GraphQL, `products(filter: {sku: {eq: <isbn13>}})` – SKU er ISBN-en; udokumentert, feltnavnene er lest ut av skjemaet) og **ARK Bokhandel** (`ac.cnstrc.com/search/<isbn13>?key=…`, Constructor.io-søket ark.no selv bruker – offentlig søkenøkkel fra nettsidens JS, se `internal/lookup/ark.go`; ark.no selv ligger bak Vercels bot-sjekk og skal ikke skrapes direkte) **parallelt** (goroutines) – ikke sekvensielt. Prioritetsrekkefølgen Google Books > Open Library > NB > bibliotekenes.no > Norli > ARK er likevel bindende for *hvilket svar som vinner*: når alle har svart, velges første treff i den rekkefølgen uansett hvilken goroutine som faktisk fullførte først. Dette er implementert i `internal/lookup.Service.Resolve` (kalt fra oppslags-API-ets `GET /v1/lookup/{isbn}`) – endre ikke til strengt sekvensielt uten å diskutere med bruker, det var en explisitt ytelses-motivert endring
 3. Lagre resultatet i Redis før det returneres
 
-### Hvis alle fem API-ene bommer
-Hvis Google Books, Open Library, NB, bibliotekenes.no og Norli alle ikke finner ISBN-en, skal ikke oppslaget feile stille. Brukeren skal få mulighet til å legge inn tittel, forfatter og evt. forlag manuelt, og boka lagres med `kilde: manual` i stedet for en av API-kildene.
+### Hvis alle seks API-ene bommer
+Hvis Google Books, Open Library, NB, bibliotekenes.no, Norli og ARK alle ikke finner ISBN-en, skal ikke oppslaget feile stille. Brukeren skal få mulighet til å legge inn tittel, forfatter og evt. forlag manuelt, og boka lagres med `kilde: manual` i stedet for en av API-kildene.
 
 ## Datamodell
 
 Relasjonell (Postgres), ikke dokument-DB – data skal filtreres/sorteres på kombinasjoner av felt.
 
 - `users` – autentiserte brukere (styres av Supabase Auth)
-- `books` – delt bok-metadata (isbn, tittel, forfatter, forlag, år, omslags-URL, kilde). Én rad per ISBN, delt mellom alle brukere. `source`/kilde-kolonnen er begrenset til `google_books | open_library | nb | bibliotekenes | norli | manual` via check constraint (migrasjon `000005`, utvidet med `bibliotekenes` i `000006` og `norli` i `000010`)
+- `books` – delt bok-metadata (isbn, tittel, forfatter, forlag, år, omslags-URL, kilde). Én rad per ISBN, delt mellom alle brukere. `source`/kilde-kolonnen er begrenset til `google_books | open_library | nb | bibliotekenes | norli | ark | manual` via check constraint (migrasjon `000005`, utvidet med `bibliotekenes` i `000006`, `norli` i `000010` og `ark` i `000011`)
 - `user_books` – kobling bruker↔bok: eierskap, lagt-til-dato, lesestatus (`unread|reading|read`, migrasjon `000008`), evt. notat/plassering (tabellen heter `library_entries`, migrasjon `000004`; redigeres fra bokdetaljsiden via `PATCH /books/{id}`)
 
 Aldri dupliser bok-metadata per bruker – slå opp/opprett i `books`, koble via `user_books`.
