@@ -1,0 +1,195 @@
+package shelf_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/larskristianhaga/hyllis.no/internal/book"
+	"github.com/larskristianhaga/hyllis.no/internal/library"
+	"github.com/larskristianhaga/hyllis.no/internal/shelf"
+	"github.com/larskristianhaga/hyllis.no/internal/user"
+)
+
+const known = "9788202000001"
+
+func newService() *shelf.Service {
+	return shelf.NewService(
+		book.NewMemoryRepository(nil),
+		library.NewMemoryRepository(),
+		user.NewMemoryRepository(),
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+	)
+}
+
+func TestLibraryLifecycleAndOwnership(t *testing.T) {
+	s := newService()
+	ctx := context.Background()
+	alice, bob := "alice", "bob"
+	sult := book.Book{ISBN: known, Title: "Sult", Author: "Knut Hamsun", Source: "nb"}
+
+	res, err := s.Add(ctx, alice, shelf.AddRequest{Book: sult})
+	if err != nil || res.Existed || res.Item.ID == "" || res.Item.Status != library.StatusUnread {
+		t.Fatalf("first Add = %+v, %v", res, err)
+	}
+	id := res.Item.ID
+
+	// Double-scan returns the existing entry instead of a duplicate.
+	again, err := s.Add(ctx, alice, shelf.AddRequest{Book: sult})
+	if err != nil || !again.Existed || again.Item.ID != id {
+		t.Fatalf("second Add = %+v, %v", again, err)
+	}
+
+	// Another user shares the book row but gets their own entry.
+	bobs, err := s.Add(ctx, bob, shelf.AddRequest{Book: sult})
+	if err != nil || bobs.Existed || bobs.Item.ID == id {
+		t.Fatalf("bob's Add = %+v, %v", bobs, err)
+	}
+
+	// Bob cannot see, edit or delete Alice's entry.
+	if _, err := s.Get(ctx, bob, id); !errors.Is(err, shelf.ErrNotFound) {
+		t.Errorf("bob Get(alice's) err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.Update(ctx, bob, id, shelf.EntryUpdate{Status: library.StatusRead}); !errors.Is(err, shelf.ErrNotFound) {
+		t.Errorf("bob Update(alice's) err = %v, want ErrNotFound", err)
+	}
+	if err := s.Delete(ctx, bob, id); !errors.Is(err, shelf.ErrNotFound) {
+		t.Errorf("bob Delete(alice's) err = %v, want ErrNotFound", err)
+	}
+
+	owned, err := s.GetByISBN(ctx, alice, known)
+	if err != nil || owned.ID != id {
+		t.Errorf("GetByISBN = %+v, %v", owned, err)
+	}
+
+	upd, err := s.Update(ctx, alice, id, shelf.EntryUpdate{Status: library.StatusReading, Notes: " god ", Location: "Stue"})
+	if err != nil || upd.Status != library.StatusReading || upd.Notes != "god" || upd.Location != "Stue" {
+		t.Errorf("Update = %+v, %v", upd, err)
+	}
+	if _, err := s.Update(ctx, alice, id, shelf.EntryUpdate{Status: "bogus"}); !errors.Is(err, shelf.ErrInvalidStatus) {
+		t.Errorf("Update(bogus status) err = %v", err)
+	}
+	if _, err := s.Update(ctx, alice, id, shelf.EntryUpdate{Status: library.StatusRead, Notes: strings.Repeat("x", shelf.MaxNotesLen+1)}); !errors.Is(err, shelf.ErrNotesTooLong) {
+		t.Errorf("Update(long notes) err = %v", err)
+	}
+
+	if err := s.Delete(ctx, alice, id); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := s.Get(ctx, alice, id); !errors.Is(err, shelf.ErrNotFound) {
+		t.Errorf("Get after delete err = %v", err)
+	}
+	if _, err := s.Get(ctx, bob, bobs.Item.ID); err != nil {
+		t.Errorf("bob's entry should survive alice's delete: %v", err)
+	}
+}
+
+func TestAddValidation(t *testing.T) {
+	s := newService()
+	ctx := context.Background()
+	cases := []struct {
+		req  shelf.AddRequest
+		want error
+	}{
+		{shelf.AddRequest{Book: book.Book{ISBN: "12", Title: "T", Author: "A"}}, shelf.ErrInvalidISBN},
+		{shelf.AddRequest{Book: book.Book{ISBN: known, Title: "", Author: "A"}}, shelf.ErrInvalidBook},
+		{shelf.AddRequest{Book: book.Book{ISBN: known, Title: "T", Author: "A", Source: "evil"}}, shelf.ErrInvalidBook},
+	}
+	for _, c := range cases {
+		if _, err := s.Add(ctx, "alice", c.req); !errors.Is(err, c.want) {
+			t.Errorf("Add(%+v) err = %v, want %v", c.req.Book, err, c.want)
+		}
+	}
+}
+
+func TestListSearchSortAndPaging(t *testing.T) {
+	s := newService()
+	ctx := context.Background()
+	u := "alice"
+
+	titles := []string{"Bøker", "Anna", "Cirkus", "Dans", "Elv"}
+	for i, title := range titles {
+		isbn := "978000000000" + string(rune('0'+i))
+		if _, err := s.Add(ctx, u, shelf.AddRequest{Book: book.Book{ISBN: isbn, Title: title, Author: "Forfatter " + title}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	p, err := s.List(ctx, u, shelf.ListOptions{Sort: shelf.SortTitle, PerPage: 2})
+	if err != nil || p.Total != 5 || p.Matches != 5 || len(p.Items) != 2 || p.NextPage != 2 || p.Items[0].Book.Title != "Anna" {
+		t.Fatalf("page 1 = %+v, %v", p, err)
+	}
+	p, err = s.List(ctx, u, shelf.ListOptions{Sort: shelf.SortTitle, PerPage: 2, Page: 3})
+	if err != nil || len(p.Items) != 1 || p.NextPage != 0 || p.Items[0].Book.Title != "Elv" {
+		t.Fatalf("page 3 = %+v, %v", p, err)
+	}
+
+	// Fuzzy, typo-tolerant search; Total stays the unfiltered size.
+	p, err = s.List(ctx, u, shelf.ListOptions{Q: "cirkuss"})
+	if err != nil || p.Total != 5 || p.Matches != 1 || p.Items[0].Book.Title != "Cirkus" {
+		t.Fatalf("search = %+v, %v", p, err)
+	}
+
+	p, err = s.List(ctx, u, shelf.ListOptions{PerPage: -1})
+	if err != nil || len(p.Items) != 5 {
+		t.Fatalf("all = %d items, %v", len(p.Items), err)
+	}
+
+	// Another user's library is empty.
+	p, err = s.List(ctx, "bob", shelf.ListOptions{})
+	if err != nil || p.Total != 0 || len(p.Items) != 0 {
+		t.Fatalf("bob's list = %+v, %v", p, err)
+	}
+}
+
+func TestImport(t *testing.T) {
+	s := newService()
+	ctx := context.Background()
+	u := "alice"
+
+	if _, err := s.Add(ctx, u, shelf.AddRequest{Book: book.Book{ISBN: known, Title: "Sult", Author: "Knut Hamsun"}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Import(ctx, u, []shelf.AddRequest{
+		{Book: book.Book{ISBN: known, Title: "Sult", Author: "Knut Hamsun"}},
+		{Book: book.Book{ISBN: "9788202000002", Title: "Ny", Author: "A"}, Status: library.StatusRead, Notes: "n"},
+		{Book: book.Book{ISBN: "bad", Title: "Ny", Author: "A"}},
+	})
+	if err != nil || res.Added != 1 || res.Existing != 1 || res.Skipped != 1 {
+		t.Fatalf("Import = %+v, %v", res, err)
+	}
+	it, err := s.GetByISBN(ctx, u, "9788202000002")
+	if err != nil || it.Status != library.StatusRead || it.Notes != "n" {
+		t.Errorf("imported entry = %+v, %v", it, err)
+	}
+
+	if _, err := s.Import(ctx, u, make([]shelf.AddRequest, shelf.MaxImportItems+1)); !errors.Is(err, shelf.ErrTooManyItems) {
+		t.Errorf("oversized Import err = %v", err)
+	}
+}
+
+func TestProfile(t *testing.T) {
+	s := newService()
+	ctx := context.Background()
+
+	if _, err := s.Profile(ctx, "alice"); !errors.Is(err, shelf.ErrNotFound) {
+		t.Errorf("Profile before sync err = %v", err)
+	}
+	if err := s.SyncProfile(ctx, "alice", "alice@example.com", " "); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Profile(ctx, "alice")
+	if err != nil || p.DisplayName != "alice@example.com" {
+		t.Errorf("Profile (no name) = %+v, %v", p, err)
+	}
+	if err := s.SyncProfile(ctx, "alice", "alice@example.com", "Alice"); err != nil {
+		t.Fatal(err)
+	}
+	p, err = s.Profile(ctx, "alice")
+	if err != nil || p.ID != "alice" || p.Email != "alice@example.com" || p.DisplayName != "Alice" {
+		t.Errorf("Profile = %+v, %v", p, err)
+	}
+}

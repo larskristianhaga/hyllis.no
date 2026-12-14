@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/larskristianhaga/hyllis.no/internal/api"
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 	"github.com/larskristianhaga/hyllis.no/internal/library"
+	"github.com/larskristianhaga/hyllis.no/internal/shelf"
 )
 
 func TestNormalizeISBN(t *testing.T) {
@@ -16,7 +16,7 @@ func TestNormalizeISBN(t *testing.T) {
 		`="9780143127550"`:  "9780143127550",
 		"978-0-14-312755-0": "9780143127550",
 		"0143127551":        "9780143127550",
-		"9780143127551":     "9780143127551", // checksum is not verified, see api.ValidEAN13
+		"9780143127551":     "9780143127551", // checksum is not verified, see book.ValidEAN13
 		"12345":             "",
 		"":                  "",
 		"abcdefghijklm":     "",
@@ -60,7 +60,7 @@ func TestParseImportCSV_MissingColumns(t *testing.T) {
 }
 
 func TestCSVExportImportRoundTrip(t *testing.T) {
-	rows := []api.Item{{
+	rows := []shelf.Item{{
 		Book:   book.Book{ISBN: "9780143127550", Title: "=cmd()", Author: "Å, Ø", Source: "nb", Year: 2001},
 		Status: library.StatusReading, Notes: "linje 1\nlinje 2", Location: "Stue",
 		AddedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),

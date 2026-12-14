@@ -9,14 +9,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 )
 
-// Client calls the hyllis JSON API. Every method takes the end user's
+// Client calls the hyllis lookup API. Every method takes the end user's
 // Supabase access token and forwards it as a Bearer token. Errors returned
 // by the API come back as *Error.
 type Client struct {
@@ -35,85 +34,12 @@ func NewClient(baseURL string) *Client {
 	}
 }
 
-// Me returns the caller's profile.
-func (c *Client) Me(ctx context.Context, token string) (*Profile, error) {
-	var p Profile
-	return &p, c.do(ctx, token, http.MethodGet, "/v1/me", nil, &p)
-}
-
-// SyncProfile creates or refreshes the caller's profile mirror; call it
-// after every successful login/signup.
-func (c *Client) SyncProfile(ctx context.Context, token string, u ProfileUpdate) error {
-	return c.do(ctx, token, http.MethodPut, "/v1/me", u, nil)
-}
-
-// Lookup resolves an ISBN via the API's cache → external providers chain.
-// It returns an *Error with CodeNotFound when every provider missed.
+// Lookup resolves an ISBN via the API's cache → external providers chain
+// (GET /v1/lookup/{isbn}). It saves nothing. It returns an *Error with
+// CodeNotFound when every provider missed.
 func (c *Client) Lookup(ctx context.Context, token, isbn string) (*book.Book, error) {
 	var b book.Book
 	return &b, c.do(ctx, token, http.MethodGet, "/v1/lookup/"+url.PathEscape(isbn), nil, &b)
-}
-
-// List returns one page of the caller's library.
-func (c *Client) List(ctx context.Context, token string, opts ListOptions) (*LibraryPage, error) {
-	q := url.Values{}
-	if opts.Q != "" {
-		q.Set("q", opts.Q)
-	}
-	if opts.Field != "" {
-		q.Set("field", opts.Field)
-	}
-	if opts.Sort != "" {
-		q.Set("sort", opts.Sort)
-	}
-	if opts.Page > 1 {
-		q.Set("page", strconv.Itoa(opts.Page))
-	}
-	if opts.PerPage != 0 {
-		q.Set("per_page", strconv.Itoa(opts.PerPage))
-	}
-	path := "/v1/library"
-	if len(q) > 0 {
-		path += "?" + q.Encode()
-	}
-	var page LibraryPage
-	return &page, c.do(ctx, token, http.MethodGet, path, nil, &page)
-}
-
-// Get returns one library entry by its entry id.
-func (c *Client) Get(ctx context.Context, token, id string) (*Item, error) {
-	var it Item
-	return &it, c.do(ctx, token, http.MethodGet, "/v1/library/"+url.PathEscape(id), nil, &it)
-}
-
-// GetByISBN returns the caller's entry for the book with this ISBN, or an
-// *Error with CodeNotFound if they don't own it.
-func (c *Client) GetByISBN(ctx context.Context, token, isbn string) (*Item, error) {
-	var it Item
-	return &it, c.do(ctx, token, http.MethodGet, "/v1/library/isbn/"+url.PathEscape(isbn), nil, &it)
-}
-
-// Add adds a book to the caller's library (or returns their existing entry).
-func (c *Client) Add(ctx context.Context, token string, req AddRequest) (*AddResult, error) {
-	var res AddResult
-	return &res, c.do(ctx, token, http.MethodPost, "/v1/library", req, &res)
-}
-
-// Import adds many books at once, using only the data given (no lookups).
-func (c *Client) Import(ctx context.Context, token string, req ImportRequest) (*ImportResult, error) {
-	var res ImportResult
-	return &res, c.do(ctx, token, http.MethodPost, "/v1/library/import", req, &res)
-}
-
-// Update edits an entry's reading status, notes and location.
-func (c *Client) Update(ctx context.Context, token, id string, u EntryUpdate) (*Item, error) {
-	var it Item
-	return &it, c.do(ctx, token, http.MethodPatch, "/v1/library/"+url.PathEscape(id), u, &it)
-}
-
-// Delete removes an entry from the caller's library.
-func (c *Client) Delete(ctx context.Context, token, id string) error {
-	return c.do(ctx, token, http.MethodDelete, "/v1/library/"+url.PathEscape(id), nil, nil)
 }
 
 func (c *Client) do(ctx context.Context, token, method, path string, body, out any) error {

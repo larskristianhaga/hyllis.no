@@ -1,12 +1,13 @@
-# JSON API (Postgres, Redis, ISBN lookups). Private: it should only have a
-# Flycast (private IPv6) address, no public IPs — the web app (fly.toml)
-# calls it at http://hyllis-api.flycast. Every /v1 request still carries and
-# is checked against the end user's Supabase access token.
+# ISBN lookup API (Redis cache + Google Books, Open Library, NB and
+# bibliotekenes.no). Owns no user data and has no database access. Private:
+# it should only have a Flycast (private IPv6) address, no public IPs — the
+# web app (fly.toml) calls it at http://hyllis-api.flycast. Every /v1 request
+# still carries and is checked against the end user's Supabase access token.
 #
 # First-time setup (see README):
 #   fly apps create hyllis-api
 #   fly ips allocate-v6 --private -a hyllis-api
-#   fly secrets set -a hyllis-api DATABASE_URL=... REDIS_URL=... SUPABASE_URL=... GOOGLE_BOOKS_API_KEY=...
+#   fly secrets set -a hyllis-api REDIS_URL=... SUPABASE_URL=... GOOGLE_BOOKS_API_KEY=...
 #   fly deploy -c fly.api.toml --no-public-ips
 app = 'hyllis-api'
 primary_region = 'ams'

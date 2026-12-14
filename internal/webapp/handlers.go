@@ -2,6 +2,7 @@ package webapp
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -12,31 +13,24 @@ import (
 	"github.com/larskristianhaga/hyllis.no/internal/auth"
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 	"github.com/larskristianhaga/hyllis.no/internal/library"
+	"github.com/larskristianhaga/hyllis.no/internal/shelf"
 	"github.com/larskristianhaga/hyllis.no/internal/web"
 )
 
-// LibraryAPI is the subset of the hyllis JSON API the web app uses.
-// *api.Client implements it. The web app has no database, cache or lookup
-// access of its own — everything about books and libraries goes through
-// here, authenticated as the logged-in user.
-type LibraryAPI interface {
-	Me(ctx context.Context, token string) (*api.Profile, error)
-	SyncProfile(ctx context.Context, token string, u api.ProfileUpdate) error
+// LookupAPI resolves an unknown ISBN via the hyllis lookup API
+// (internal/apiserver). *api.Client implements it. It is the web app's only
+// route to the external book providers; it saves nothing.
+type LookupAPI interface {
 	Lookup(ctx context.Context, token, isbn string) (*book.Book, error)
-	List(ctx context.Context, token string, opts api.ListOptions) (*api.LibraryPage, error)
-	Get(ctx context.Context, token, id string) (*api.Item, error)
-	GetByISBN(ctx context.Context, token, isbn string) (*api.Item, error)
-	Add(ctx context.Context, token string, req api.AddRequest) (*api.AddResult, error)
-	Import(ctx context.Context, token string, req api.ImportRequest) (*api.ImportResult, error)
-	Update(ctx context.Context, token, id string, u api.EntryUpdate) (*api.Item, error)
-	Delete(ctx context.Context, token, id string) error
 }
 
-// handlers wires the HTML routes to the template renderer, the hyllis API
-// and the Supabase Auth client.
+// handlers wires the HTML routes to the template renderer, the user's
+// bookshelf (Postgres, via shelf.Service), the lookup API and the Supabase
+// Auth client.
 type handlers struct {
 	render *web.Renderer
-	api    LibraryAPI
+	shelf  *shelf.Service
+	lookup LookupAPI
 	auth   *auth.Client
 	log    *slog.Logger
 }
@@ -123,27 +117,34 @@ type manualEntryFormData struct {
 	ISBN string
 }
 
-func newHandlers(render *web.Renderer, libraryAPI LibraryAPI, authClient *auth.Client, log *slog.Logger) *handlers {
-	return &handlers{render: render, api: libraryAPI, auth: authClient, log: log}
+func newHandlers(render *web.Renderer, shelfSvc *shelf.Service, lookupAPI LookupAPI, authClient *auth.Client, log *slog.Logger) *handlers {
+	return &handlers{render: render, shelf: shelfSvc, lookup: lookupAPI, auth: authClient, log: log}
 }
 
-// token is the logged-in user's access token, forwarded to the API.
+// token is the logged-in user's access token, forwarded to the lookup API.
 func token(r *http.Request) string {
 	return auth.AccessTokenFromContext(r.Context())
+}
+
+// userID is the logged-in user's id from their verified session. Every
+// shelf call is scoped to it.
+func userID(r *http.Request) string {
+	claims, _ := auth.UserFromContext(r.Context())
+	return claims.UserID()
 }
 
 // itemView returns a display copy of the item's book whose ID/CreatedAt are
 // the library entry's, so book-card/book-detail templates' "/books/{{.ID}}"
 // links and "Lagt til" date address this user's library entry rather than
 // the (shared, cross-user) book row.
-func itemView(it *api.Item) *book.Book {
+func itemView(it *shelf.Item) *book.Book {
 	b := it.Book
 	b.ID = it.ID
 	b.CreatedAt = it.AddedAt
 	return &b
 }
 
-func itemViews(items []api.Item) []*book.Book {
+func itemViews(items []shelf.Item) []*book.Book {
 	out := make([]*book.Book, 0, len(items))
 	for i := range items {
 		out = append(out, itemView(&items[i]))
@@ -163,7 +164,7 @@ func (h *handlers) home(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := homeData{Name: h.displayName(r)}
-	page, err := h.api.List(r.Context(), token(r), api.ListOptions{PerPage: homeRecentLimit})
+	page, err := h.shelf.List(r.Context(), userID(r), shelf.ListOptions{PerPage: homeRecentLimit})
 	if err != nil {
 		h.log.Error("home: list library failed", "error", err)
 	} else {
@@ -175,7 +176,7 @@ func (h *handlers) home(w http.ResponseWriter, r *http.Request) {
 // displayName returns the visitor's chosen name, or "" both on lookup
 // failure and when they never set one (see homeData.Name).
 func (h *handlers) displayName(r *http.Request) string {
-	p, err := h.api.Me(r.Context(), token(r))
+	p, err := h.shelf.Profile(r.Context(), userID(r))
 	if err != nil || p.DisplayName == p.Email {
 		return ""
 	}
@@ -203,9 +204,9 @@ func (h *handlers) libraryPage(w http.ResponseWriter, r *http.Request) {
 // bookDetail takes a library entry id (not a books.id — the books table is
 // shared across users, so "this user's copy" goes through their entry).
 func (h *handlers) bookDetail(w http.ResponseWriter, r *http.Request) {
-	it, err := h.api.Get(r.Context(), token(r), r.PathValue("id"))
+	it, err := h.shelf.Get(r.Context(), userID(r), r.PathValue("id"))
 	if err != nil {
-		if !api.IsCode(err, api.CodeNotFound) {
+		if !errors.Is(err, shelf.ErrNotFound) {
 			h.log.Error("book detail: get failed", "error", err)
 		}
 		h.render.PageWithStatus(w, r, "book_detail", http.StatusNotFound, bookDetailData{Message: "Boken ble ikke funnet."})
@@ -214,7 +215,7 @@ func (h *handlers) bookDetail(w http.ResponseWriter, r *http.Request) {
 	h.render.Page(w, r, "book_detail", bookDetailData{Book: itemView(it), Entry: newEntryDetails(it)})
 }
 
-func newEntryDetails(it *api.Item) *entryDetailsData {
+func newEntryDetails(it *shelf.Item) *entryDetailsData {
 	status := it.Status
 	if !library.ValidStatus(status) {
 		status = library.StatusUnread
@@ -222,12 +223,12 @@ func newEntryDetails(it *api.Item) *entryDetailsData {
 	return &entryDetailsData{ID: it.ID, Status: status, Notes: it.Notes, Location: it.Location}
 }
 
-// entryUpdateErrors maps API validation codes to the messages shown on the
-// entry-details form.
-var entryUpdateErrors = map[string]string{
-	api.CodeInvalidStatus:   "Ugyldig lesestatus.",
-	api.CodeNotesTooLong:    "Notatet er for langt (maks 2000 tegn).",
-	api.CodeLocationTooLong: "Plasseringen er for lang (maks 200 tegn).",
+// entryUpdateErrors maps shelf validation errors to the messages shown on
+// the entry-details form.
+var entryUpdateErrors = map[error]string{
+	shelf.ErrInvalidStatus:   "Ugyldig lesestatus.",
+	shelf.ErrNotesTooLong:    "Notatet er for langt (maks 2000 tegn).",
+	shelf.ErrLocationTooLong: "Plasseringen er for lang (maks 200 tegn).",
 }
 
 // bookUpdate backs PATCH /books/{id} (id is a library entry id): it saves
@@ -240,25 +241,24 @@ func (h *handlers) bookUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u := api.EntryUpdate{
+	u := shelf.EntryUpdate{
 		Status:   r.FormValue("status"),
 		Notes:    strings.TrimSpace(r.FormValue("notes")),
 		Location: strings.TrimSpace(r.FormValue("location")),
 	}
 	data := &entryDetailsData{ID: id, Status: u.Status, Notes: u.Notes, Location: u.Location}
 
-	it, err := h.api.Update(r.Context(), token(r), id, u)
+	it, err := h.shelf.Update(r.Context(), userID(r), id, u)
 	if err != nil {
-		apiErr, _ := err.(*api.Error)
 		switch {
-		case apiErr != nil && apiErr.Code == api.CodeNotFound:
+		case errors.Is(err, shelf.ErrNotFound):
 			w.WriteHeader(http.StatusNotFound)
 			return
-		case apiErr != nil && entryUpdateErrors[apiErr.Code] != "":
-			data.Error = entryUpdateErrors[apiErr.Code]
-			if apiErr.Code == api.CodeInvalidStatus {
+		case entryUpdateErrors[err] != "":
+			data.Error = entryUpdateErrors[err]
+			if errors.Is(err, shelf.ErrInvalidStatus) {
 				data.Status = library.StatusUnread
-				if cur, err := h.api.Get(r.Context(), token(r), id); err == nil {
+				if cur, err := h.shelf.Get(r.Context(), userID(r), id); err == nil {
 					data.Status = newEntryDetails(cur).Status
 				}
 			}
@@ -284,8 +284,8 @@ func (h *handlers) registerPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // loginSubmit exchanges email/password for a Supabase session via
-// auth.Client, sets the session cookies, and asks the API to refresh this
-// user's local profile mirror before redirecting to /library.
+// auth.Client, sets the session cookies, and refreshes this user's local
+// profile mirror before redirecting to /library.
 func (h *handlers) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		h.render.Page(w, r, "login", errorMessageData{Message: "Ugyldig forespørsel."})
@@ -357,12 +357,11 @@ func (h *handlers) logoutSubmit(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// syncUserProfile asks the API to upsert the local profile mirror for a
-// just-authenticated Supabase user (the API takes id/email from the token
-// itself). Failure is logged, not fatal: the user can still log in.
+// syncUserProfile upserts the local profile mirror for a just-authenticated
+// Supabase user. id/email come from the session Supabase just issued, never
+// from the form. Failure is logged, not fatal: the user can still log in.
 func (h *handlers) syncUserProfile(r *http.Request, s auth.Session) {
-	name := s.User.DisplayName()
-	if err := h.api.SyncProfile(r.Context(), s.AccessToken, api.ProfileUpdate{DisplayName: name}); err != nil {
+	if err := h.shelf.SyncProfile(r.Context(), s.User.ID, s.User.Email, s.User.DisplayName()); err != nil {
 		h.log.Error("failed to sync user profile", "error", err)
 	}
 }
@@ -370,8 +369,8 @@ func (h *handlers) syncUserProfile(r *http.Request, s auth.Session) {
 // --- HTMX partial endpoints -------------------------------------------
 
 // scanSubmit backs both the camera scanner (via htmx.ajax) and the manual
-// ISBN fallback form. It resolves the ISBN via the API's lookup endpoint
-// (cache → external providers). By default it does NOT persist the result
+// ISBN fallback form. It resolves the ISBN via the lookup API (cache →
+// external providers). By default it does NOT persist the result
 // — it renders a scan-preview fragment with an explicit "legg til i
 // biblioteket" button (see confirmSubmit). If the "auto" form value is
 // "true" (the /scan page's "Legg til automatisk" toggle), it saves
@@ -393,7 +392,7 @@ func (h *handlers) scanSubmit(w http.ResponseWriter, r *http.Request) {
 		h.log.Info("scan: isbn typed manually and submitted", "isbn", isbn)
 	}
 
-	if !api.ValidEAN13(isbn) {
+	if !book.ValidEAN13(isbn) {
 		h.render.Partial(w, "error-message", errorMessageData{
 			Message: "Ugyldig ISBN/EAN-13-kode. Koden må bestå av 13 siffer.",
 		})
@@ -403,12 +402,12 @@ func (h *handlers) scanSubmit(w http.ResponseWriter, r *http.Request) {
 	// Already in this user's library: say so right away, without spending
 	// a lookup (cache or external APIs) on a book we already have. Any
 	// error counts as "not owned" — the save path handles duplicates too.
-	if owned, err := h.api.GetByISBN(r.Context(), token(r), isbn); err == nil {
+	if owned, err := h.shelf.GetByISBN(r.Context(), userID(r), isbn); err == nil {
 		h.render.Partial(w, "scan-result", scanResultData{Book: itemView(owned), Duplicate: true})
 		return
 	}
 
-	b, err := h.api.Lookup(r.Context(), token(r), isbn)
+	b, err := h.lookup.Lookup(r.Context(), token(r), isbn)
 	if api.IsCode(err, api.CodeNotFound) {
 		h.render.Partial(w, "manual-entry-form", manualEntryFormData{ISBN: isbn})
 		return
@@ -422,7 +421,7 @@ func (h *handlers) scanSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.FormValue("auto") == "true" {
-		h.addAndRender(w, r, api.AddRequest{Book: *b}, "Fant boken, men kunne ikke lagre den. Prøv igjen.")
+		h.addAndRender(w, r, shelf.AddRequest{Book: *b}, "Fant boken, men kunne ikke lagre den. Prøv igjen.")
 		return
 	}
 
@@ -443,7 +442,7 @@ func (h *handlers) confirmSubmit(w http.ResponseWriter, r *http.Request) {
 	title := strings.TrimSpace(r.FormValue("title"))
 	author := strings.TrimSpace(r.FormValue("author"))
 
-	if !api.ValidEAN13(isbn) || title == "" || author == "" {
+	if !book.ValidEAN13(isbn) || title == "" || author == "" {
 		h.render.Partial(w, "error-message", errorMessageData{Message: "Ugyldig bokdata. Prøv å skanne igjen."})
 		return
 	}
@@ -467,7 +466,7 @@ func (h *handlers) confirmSubmit(w http.ResponseWriter, r *http.Request) {
 		Pages:     pages,
 		Source:    source,
 	}
-	h.addAndRender(w, r, api.AddRequest{Book: b}, "Fant boken, men kunne ikke lagre den. Prøv igjen.")
+	h.addAndRender(w, r, shelf.AddRequest{Book: b}, "Fant boken, men kunne ikke lagre den. Prøv igjen.")
 }
 
 // manualSubmit backs the manual-entry-form shown when every lookup source
@@ -483,7 +482,7 @@ func (h *handlers) manualSubmit(w http.ResponseWriter, r *http.Request) {
 	author := strings.TrimSpace(r.FormValue("author"))
 	publisher := strings.TrimSpace(r.FormValue("publisher"))
 
-	if !api.ValidEAN13(isbn) || title == "" || author == "" {
+	if !book.ValidEAN13(isbn) || title == "" || author == "" {
 		h.render.Partial(w, "error-message", errorMessageData{
 			Message: "Utfyll ISBN, tittel og forfatter for å legge til boken manuelt.",
 		})
@@ -491,12 +490,13 @@ func (h *handlers) manualSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	b := book.Book{ISBN: isbn, Title: title, Author: author, Publisher: publisher, Source: "manual"}
-	h.addAndRender(w, r, api.AddRequest{Book: b}, "Kunne ikke lagre boken. Prøv igjen.")
+	h.addAndRender(w, r, shelf.AddRequest{Book: b}, "Kunne ikke lagre boken. Prøv igjen.")
 }
 
-// addAndRender adds req via the API and renders scan-result (or failMsg).
-func (h *handlers) addAndRender(w http.ResponseWriter, r *http.Request, req api.AddRequest, failMsg string) {
-	res, err := h.api.Add(r.Context(), token(r), req)
+// addAndRender adds req to the user's shelf and renders scan-result (or
+// failMsg).
+func (h *handlers) addAndRender(w http.ResponseWriter, r *http.Request, req shelf.AddRequest, failMsg string) {
+	res, err := h.shelf.Add(r.Context(), userID(r), req)
 	if err != nil {
 		h.log.Error("add book failed", "isbn", req.Book.ISBN, "error", err)
 		h.render.Partial(w, "error-message", errorMessageData{Message: failMsg})
@@ -507,7 +507,7 @@ func (h *handlers) addAndRender(w http.ResponseWriter, r *http.Request, req api.
 
 // defaultSearchField is used when the "field" query param is missing or
 // unrecognized. It shows every book that matched the search query.
-const defaultSearchField = api.FieldAll
+const defaultSearchField = shelf.FieldAll
 
 // libraryQuery is the parsed, normalized "q"/"field"/"sort"/"page" query
 // of /library, /books and /books/search.
@@ -530,9 +530,9 @@ func parseLibraryQuery(r *http.Request) libraryQuery {
 		q.Field = defaultSearchField
 	}
 	switch q.Sort {
-	case api.SortNewest, api.SortOldest, api.SortTitle, api.SortAuthor:
+	case shelf.SortNewest, shelf.SortOldest, shelf.SortTitle, shelf.SortAuthor:
 	default:
-		q.Sort = api.SortNewest
+		q.Sort = shelf.SortNewest
 	}
 	if n, err := strconv.Atoi(v.Get("page")); err == nil && n > 1 {
 		q.Page = min(n, 10000)
@@ -570,10 +570,10 @@ func (h *handlers) librarySearch(w http.ResponseWriter, r *http.Request) {
 	h.render.Partial(w, "search-results", data)
 }
 
-// searchData fetches one page of the caller's library from the API —
-// search is local to the API's own database, never an external lookup.
+// searchData fetches one page of the caller's library — search is local to
+// Postgres, never an external lookup.
 func (h *handlers) searchData(r *http.Request, q libraryQuery) (searchResultsData, error) {
-	page, err := h.api.List(r.Context(), token(r), api.ListOptions{
+	page, err := h.shelf.List(r.Context(), userID(r), shelf.ListOptions{
 		Q: q.Q, Field: q.Field, Sort: q.Sort, Page: q.Page,
 	})
 	if err != nil {
@@ -598,8 +598,8 @@ func (h *handlers) searchData(r *http.Request, q libraryQuery) (searchResultsDat
 // caller, 500 otherwise. For htmx requests an HX-Redirect back to /library
 // is set so the client navigates away from the deleted book's page.
 func (h *handlers) bookDelete(w http.ResponseWriter, r *http.Request) {
-	if err := h.api.Delete(r.Context(), token(r), r.PathValue("id")); err != nil {
-		if api.IsCode(err, api.CodeNotFound) {
+	if err := h.shelf.Delete(r.Context(), userID(r), r.PathValue("id")); err != nil {
+		if errors.Is(err, shelf.ErrNotFound) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}

@@ -10,15 +10,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/larskristianhaga/hyllis.no/internal/api"
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 	"github.com/larskristianhaga/hyllis.no/internal/library"
+	"github.com/larskristianhaga/hyllis.no/internal/shelf"
 )
 
 // Limits for CSV import.
 const (
 	maxImportBytes = 2 << 20 // 2 MiB
-	maxImportRows  = api.MaxImportItems
+	maxImportRows  = shelf.MaxImportItems
 )
 
 // exportColumns is the header of the CSV written by libraryExport. Import
@@ -47,7 +47,7 @@ var importAliases = map[string][]string{
 // libraryExport backs GET /library/export.csv: the caller's whole library
 // as a UTF-8 CSV download.
 func (h *handlers) libraryExport(w http.ResponseWriter, r *http.Request) {
-	page, err := h.api.List(r.Context(), token(r), api.ListOptions{PerPage: -1})
+	page, err := h.shelf.List(r.Context(), userID(r), shelf.ListOptions{PerPage: -1})
 	if err != nil {
 		h.log.Error("library export: list failed", "error", err)
 		http.Error(w, "Kunne ikke hente biblioteket.", http.StatusInternalServerError)
@@ -66,7 +66,7 @@ func (h *handlers) libraryExport(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func writeLibraryCSV(w io.Writer, items []api.Item) error {
+func writeLibraryCSV(w io.Writer, items []shelf.Item) error {
 	cw := csv.NewWriter(w)
 	if err := cw.Write(exportColumns); err != nil {
 		return err
@@ -161,13 +161,13 @@ func (h *handlers) libraryImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req := api.ImportRequest{Items: make([]api.AddRequest, 0, len(records))}
+	items := make([]shelf.AddRequest, 0, len(records))
 	for _, rec := range records {
 		author := rec.Author
 		if author == "" {
 			author = "Ukjent forfatter"
 		}
-		req.Items = append(req.Items, api.AddRequest{
+		items = append(items, shelf.AddRequest{
 			Book: book.Book{
 				ISBN:      rec.ISBN,
 				Title:     rec.Title,
@@ -184,7 +184,7 @@ func (h *handlers) libraryImport(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	res, err := h.api.Import(r.Context(), token(r), req)
+	res, err := h.shelf.Import(r.Context(), userID(r), items)
 	if err != nil {
 		h.log.Error("import failed", "error", err)
 		h.render.Partial(w, "error-message", errorMessageData{Message: "Kunne ikke importere bøkene. Prøv igjen."})
@@ -281,8 +281,8 @@ func parseImportCSV(r io.Reader) ([]importRecord, int, error) {
 			Year:      year,
 			Pages:     pages,
 			Status:    importStatus(field(row, "status")),
-			Notes:     truncateRunes(csvUnsafe(field(row, "notes")), api.MaxNotesLen),
-			Location:  truncateRunes(csvUnsafe(field(row, "location")), api.MaxLocationLen),
+			Notes:     truncateRunes(csvUnsafe(field(row, "notes")), shelf.MaxNotesLen),
+			Location:  truncateRunes(csvUnsafe(field(row, "location")), shelf.MaxLocationLen),
 		})
 	}
 	return records, skipped, nil
@@ -315,13 +315,13 @@ func normalizeISBN(s string) string {
 
 	switch len(clean) {
 	case 13:
-		if !api.ValidEAN13(clean) {
+		if !book.ValidEAN13(clean) {
 			return ""
 		}
 		return clean
 	case 10:
 		body := "978" + clean[:9]
-		if !api.ValidEAN13(body + "0") {
+		if !book.ValidEAN13(body + "0") {
 			return ""
 		}
 		sum := 0
