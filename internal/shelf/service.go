@@ -231,10 +231,10 @@ func validateAdd(req *AddRequest) error {
 }
 
 // validSource mirrors the check constraint on books.source (migrations
-// 000005, 000006 and 000010–000013).
+// 000005, 000006 and 000010–000014).
 func validSource(s string) bool {
 	switch s {
-	case "google_books", "open_library", "nb", "bibliotekenes", "norli", "ark", "platekompaniet", "boktyven", "manual":
+	case "google_books", "open_library", "nb", "bibliotekenes", "norli", "ark", "platekompaniet", "boktyven", "cappelen_damm", "manual":
 		return true
 	}
 	return false

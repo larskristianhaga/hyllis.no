@@ -145,6 +145,7 @@ var sourceLabels = map[string]string{
 	"ark":            "ARK Bokhandel",
 	"platekompaniet": "Platekompaniet",
 	"boktyven":       "Boktyven",
+	"cappelen_damm":  "Cappelen Damm",
 	"manual":         "Manuelt registrert",
 }
 

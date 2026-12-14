@@ -157,6 +157,7 @@ func apiServers(ctx context.Context, logger *slog.Logger, addr string) ([]*http.
 	} else {
 		logger.Warn("BOKTYVEN_API_KEY not set: Boktyven lookups disabled")
 	}
+	providers = append(providers, lookup.NewCappelenDammProvider())
 	lookupSvc := lookup.NewService(cache, providers, logger)
 
 	srv := apiserver.New(addr, apiserver.Deps{
