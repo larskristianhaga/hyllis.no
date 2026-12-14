@@ -1,5 +1,5 @@
 # ISBN lookup API (Redis cache + Google Books, Open Library, NB,
-# bibliotekenes.no, Norli, ARK and Platekompaniet). Owns no user data and has no database access. Public:
+# bibliotekenes.no, Norli, ARK, Platekompaniet and Boktyven). Owns no user data and has no database access. Public:
 # anyone can call it without logging in, at https://hyllis-api.fly.dev. The
 # web app (fly.toml) also reaches it privately at http://hyllis-api.flycast.
 #
@@ -8,7 +8,7 @@
 #   fly ips allocate-v6 -a hyllis-api
 #   fly ips allocate-v4 --shared -a hyllis-api
 #   fly ips allocate-v6 --private -a hyllis-api
-#   fly secrets set -a hyllis-api REDIS_URL=... GOOGLE_BOOKS_API_KEY=...
+#   fly secrets set -a hyllis-api REDIS_URL=... GOOGLE_BOOKS_API_KEY=... BOKTYVEN_API_KEY=...
 #   fly deploy -c fly.api.toml
 app = 'hyllis-api'
 primary_region = 'ams'

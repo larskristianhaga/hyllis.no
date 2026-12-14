@@ -1,6 +1,6 @@
 // Package apiserver is hyllis' ISBN lookup API. It is the only part of the
 // system that talks to Redis and the external ISBN providers (Google Books,
-// Open Library, NB, bibliotekenes.no, Norli, ARK, Platekompaniet). It owns no user data and never
+// Open Library, NB, bibliotekenes.no, Norli, ARK, Platekompaniet, Boktyven). It owns no user data and never
 // touches Postgres: the bookshelf itself lives in the web app
 // (internal/webapp + internal/shelf), which calls this API through the
 // client in internal/api only when it needs to resolve an unknown ISBN.
@@ -60,7 +60,7 @@ func New(addr string, d Deps) *http.Server {
 }
 
 // lookupISBN resolves an ISBN via the Redis cache → Google Books / Open
-// Library / NB / bibliotekenes.no / Norli / ARK / Platekompaniet chain (internal/lookup) without saving
+// Library / NB / bibliotekenes.no / Norli / ARK / Platekompaniet / Boktyven chain (internal/lookup) without saving
 // anything.
 func lookupISBN(resolver Resolver, log *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

@@ -141,7 +141,7 @@ func apiServers(ctx context.Context, logger *slog.Logger, addr string) ([]*http.
 		return nil, fmt.Errorf("connect to redis: %w", err)
 	}
 
-	lookupSvc := lookup.NewService(cache, []lookup.Provider{
+	providers := []lookup.Provider{
 		lookup.NewGoogleBooksProvider(os.Getenv("GOOGLE_BOOKS_API_KEY")),
 		lookup.NewOpenLibraryProvider(),
 		lookup.NewNBProvider(),
@@ -149,7 +149,15 @@ func apiServers(ctx context.Context, logger *slog.Logger, addr string) ([]*http.
 		lookup.NewNorliProvider(),
 		lookup.NewArkProvider(),
 		lookup.NewPlatekompanietProvider(),
-	}, logger)
+	}
+	// Boktyven answers 401 without a token, so it is left out rather than
+	// failing every lookup when BOKTYVEN_API_KEY isn't set (e.g. locally).
+	if token := os.Getenv("BOKTYVEN_API_KEY"); token != "" {
+		providers = append(providers, lookup.NewBoktyvenProvider(token))
+	} else {
+		logger.Warn("BOKTYVEN_API_KEY not set: Boktyven lookups disabled")
+	}
+	lookupSvc := lookup.NewService(cache, providers, logger)
 
 	srv := apiserver.New(addr, apiserver.Deps{
 		Lookup: lookupSvc,
