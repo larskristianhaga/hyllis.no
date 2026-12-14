@@ -133,14 +133,9 @@ func envOr(key, fallback string) string {
 }
 
 // apiServers builds the ISBN lookup API server and what it owns: the ISBN
-// cache, the lookup providers, and a Supabase JWKS verifier for its Bearer
-// tokens. It never touches the database.
+// cache and the lookup providers. It is public (no authentication) and
+// never touches the database.
 func apiServers(ctx context.Context, logger *slog.Logger, addr string) ([]*http.Server, error) {
-	verifier, err := auth.NewVerifier(ctx, os.Getenv("SUPABASE_URL"))
-	if err != nil {
-		return nil, fmt.Errorf("build Supabase JWKS verifier: %w", err)
-	}
-
 	cache, err := newISBNCache(ctx, logger)
 	if err != nil {
 		return nil, fmt.Errorf("connect to redis: %w", err)
@@ -154,9 +149,8 @@ func apiServers(ctx context.Context, logger *slog.Logger, addr string) ([]*http.
 	}, logger)
 
 	srv := apiserver.New(addr, apiserver.Deps{
-		Lookup:   lookupSvc,
-		Verifier: verifier,
-		Log:      logger.With("service", "api"),
+		Lookup: lookupSvc,
+		Log:    logger.With("service", "api"),
 	})
 	return []*http.Server{srv}, nil
 }

@@ -25,17 +25,17 @@ jobs:
       - name: "Setup Flyctl"
         uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
 
-      # The web app goes first: it owns the database (and runs the
-      # migrations) and only calls the API's GET /v1/lookup/{isbn}, which
-      # every API version serves. Each app has its own app-scoped deploy
-      # token (fly tokens create deploy -a <app>), so a leaked token can only
-      # deploy that one app.
+      # The lookup API goes first: it is public and accepts any request,
+      # so every web app version can call its GET /v1/lookup/{isbn}. The web
+      # app owns the database and runs the migrations. Each app has its own
+      # app-scoped deploy token (fly tokens create deploy -a <app>), so a
+      # leaked token can only deploy that one app.
+      - name: "Deploy lookup API to Fly.io"
+        run: flyctl deploy --remote-only --config fly.api.toml
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_API }}
+
       - name: "Deploy web app to Fly.io"
         run: flyctl deploy --remote-only --config fly.toml
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-
-      - name: "Deploy lookup API to Fly.io"
-        run: flyctl deploy --remote-only --config fly.api.toml --no-public-ips
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN_API }}

@@ -15,9 +15,8 @@ import (
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 )
 
-// Client calls the hyllis lookup API. Every method takes the end user's
-// Supabase access token and forwards it as a Bearer token. Errors returned
-// by the API come back as *Error.
+// Client calls the hyllis lookup API, which is public and needs no token.
+// Errors returned by the API come back as *Error.
 type Client struct {
 	baseURL string
 	http    *http.Client
@@ -37,9 +36,9 @@ func NewClient(baseURL string) *Client {
 // Lookup resolves an ISBN via the API's cache → external providers chain
 // (GET /v1/lookup/{isbn}). It saves nothing. It returns an *Error with
 // CodeNotFound when every provider missed.
-func (c *Client) Lookup(ctx context.Context, token, isbn string) (*book.Book, error) {
+func (c *Client) Lookup(ctx context.Context, isbn string) (*book.Book, error) {
 	var b book.Book
-	return &b, c.do(ctx, token, http.MethodGet, "/v1/lookup/"+url.PathEscape(isbn), nil, &b)
+	return &b, c.do(ctx, http.MethodGet, "/v1/lookup/"+url.PathEscape(isbn), nil, &b)
 }
 
 // Warm sends an unauthenticated GET /health so a stopped API machine is
@@ -64,7 +63,7 @@ func (c *Client) Warm(ctx context.Context) error {
 	return nil
 }
 
-func (c *Client) do(ctx context.Context, token, method, path string, body, out any) error {
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
 	var rd io.Reader
 	if body != nil {
 		buf, err := json.Marshal(body)
@@ -81,9 +80,6 @@ func (c *Client) do(ctx context.Context, token, method, path string, body, out a
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
 	resp, err := c.http.Do(req)

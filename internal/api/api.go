@@ -6,20 +6,16 @@
 // plain book domain package — never on storage or lookup code — so the web
 // app can be built and run without Redis or provider credentials.
 //
-// Every /v1 endpoint is called on behalf of an end user and authenticated
-// with that user's Supabase access token as "Authorization: Bearer <jwt>";
-// the API verifies it itself against Supabase's JWKS, so it never has to
-// trust the web app (or whichever other client) about who the user is.
+// The API is public and needs no authentication.
 package api
 
 import "fmt"
 
 // Error codes returned in Error.Code.
 const (
-	CodeUnauthorized = "unauthorized"
-	CodeNotFound     = "not_found"
-	CodeInvalidISBN  = "invalid_isbn"
-	CodeInternal     = "internal"
+	CodeNotFound    = "not_found"
+	CodeInvalidISBN = "invalid_isbn"
+	CodeInternal    = "internal"
 )
 
 // Error is the body of every non-2xx API response, and what Client methods

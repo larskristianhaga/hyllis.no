@@ -52,9 +52,8 @@ func newStack(t *testing.T) *handlers {
 	t.Helper()
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv := httptest.NewServer(apiserver.Handler(apiserver.Deps{
-		Lookup:   stubResolver{},
-		Verifier: stubVerifier{},
-		Log:      discard,
+		Lookup: stubResolver{},
+		Log:    discard,
 	}))
 	t.Cleanup(srv.Close)
 
@@ -202,7 +201,7 @@ func TestWebAppWithLookupAPI(t *testing.T) {
 // warmSpy records Warm calls; lookups are not used by the scan page.
 type warmSpy struct{ warmed chan struct{} }
 
-func (warmSpy) Lookup(context.Context, string, string) (*book.Book, error) {
+func (warmSpy) Lookup(context.Context, string) (*book.Book, error) {
 	return nil, errors.New("not used")
 }
 

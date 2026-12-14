@@ -11,7 +11,7 @@ Man søker/filtrerer senere i eget bibliotek. Støtter norske og engelske bøker
 
 - **To tjenester, én binær:** systemet er delt i en **web-app** (som eier bokhylla) og et **oppslags-API** (som kun slår opp ISBN-er), som deployes som to separate Fly-apper fra samme Docker-image. Ett entrypoint: `main.go` i repo-roten, modus velges med første argument (`run-app web` / `run-app api`; uten argument kjøres begge i samme prosess for lokal utvikling og `docker run`). Legg ikke en ny `cmd/server/main.go` tilbake – den er fjernet med vilje for å unngå duplikat-drift
   - **Web-app** (`internal/webapp` + `internal/shelf`, Fly-app `hyllis`, `fly.toml`): HTMX-sider, statiske filer, Supabase-innloggingen (cookies) og **hele bokhylla**. Eier Postgres (og kjører migrasjonene) og all forretningslogikk for brukerdata: eierskap, duplikat-regler, søk/sortering/paging, validering, profilspeil. Logikken ligger i `internal/shelf.Service`, som tar bruker-id fra den verifiserte sesjonen (`auth.Claims.UserID`) – aldri fra request-input. Har ingen Redis-/Google Books-credentials
-  - **Oppslags-API** (`internal/apiserver`, Fly-app `hyllis-api`, `fly.api.toml`): eier Redis og de eksterne ISBN-oppslagene, **ingenting annet** – ingen database, ingen brukerdata. Kun privat via Flycast (`http://hyllis-api.flycast`), ingen offentlige IP-er. `/v1`-kall krever `Authorization: Bearer <Supabase access token>`, som API-et verifiserer selv mot Supabase JWKS – så det ikke kan brukes som anonym proxy mot leverandørene
+  - **Oppslags-API** (`internal/apiserver`, Fly-app `hyllis-api`, `fly.api.toml`): eier Redis og de eksterne ISBN-oppslagene, **ingenting annet** – ingen database, ingen brukerdata. **Offentlig og åpent for alle uten innlogging** (bestemt av bruker 2026-12-14): `https://hyllis-api.fly.dev`, ingen token-krav. Web-appen når det privat via Flycast (`http://hyllis-api.flycast`). Legg ikke inn auth eller fjern de offentlige IP-ene uten å spørre bruker
   - **Kontrakt** (`internal/api`): feilformat, feilkoder og `Client.Lookup`. Web-appen skal aldri importere `internal/lookup` eller Redis-kode – oppslag går kun via `internal/api`. API-et skal aldri importere `internal/db`, `internal/shelf` eller repoene
 - **Frontend:** Go + HTMX (server-rendret HTML, ingen separat JS-frontend-rammeverk), kamera i nettleser for skanning
 - **Database:** PostgreSQL (Supabase), aksessert via **Bun ORM** (`github.com/uptrace/bun` + `pgdialect`) i `internal/db`, over `pgx/v5`s `database/sql`-adapter. Poolen kjøres med `pgx.QueryExecModeSimpleProtocol` – kreves fordi Supabase sin pooler (PgBouncer, transaction mode) ikke støtter prepared statements. Domenetyper (`book.Book`, `library.Entry`, `user.User`) er fri for ORM-tags; hver repo-fil har egne private `*Model`-structs med `bun:"..."`-tags og mapping til/fra domenetypen
@@ -28,7 +28,7 @@ To klart adskilte datalag:
 
 Bruk **Supabase Auth** for registrering/innlogging – ikke bygg egen JWT-løsning i Go. Go-backend validerer Supabase sine access tokens (JWT) på beskyttede endepunkter, men eier ikke selve auth-flyten.
 
-**Implementasjonsstatus:** web-appen (`internal/webapp`) gjør login/register/logout mot Supabase (`internal/auth.Client`) og holder sesjonen i HttpOnly-cookies (`auth.Middleware` verifiserer og refresher). Alle bokhylle-operasjoner scopes til `sub` fra den verifiserte sesjonen. Ved ISBN-oppslag videresendes access tokenet som Bearer til oppslags-API-et, som verifiserer det på nytt (`apiserver.requireBearer`). Profilspeilet i `users` oppdateres via `shelf.Service.SyncProfile` etter hver innlogging.
+**Implementasjonsstatus:** web-appen (`internal/webapp`) gjør login/register/logout mot Supabase (`internal/auth.Client`) og holder sesjonen i HttpOnly-cookies (`auth.Middleware` verifiserer og refresher). Alle bokhylle-operasjoner scopes til `sub` fra den verifiserte sesjonen. Oppslags-API-et er offentlig og får ingen token. Profilspeilet i `users` oppdateres via `shelf.Service.SyncProfile` etter hver innlogging.
 
 ## Regler for bokoppslag
 
@@ -60,10 +60,10 @@ Aldri dupliser bok-metadata per bruker – slå opp/opprett i `books`, koble via
 
 ## Endepunkter
 
-### Oppslags-API (`internal/apiserver`, JSON, krever Bearer-token)
+### Oppslags-API (`internal/apiserver`, JSON, offentlig, ingen auth)
 
 - `GET /v1/lookup/{isbn}` – cache → eksterne API-er, **lagrer ingenting**. 404 `not_found` når alle kilder bommer, 400 `invalid_isbn` ved ugyldig ISBN. **Eneste endepunkt som snakker med eksterne tjenester**, og eneste `/v1`-endepunkt
-- `GET /health` – uten auth
+- `GET /health`
 - Feil er `{"code": "...", "message": "..."}` med kodene i `internal/api`
 
 ### Web-app (`internal/webapp`, HTML/HTMX, ikke JSON)
@@ -100,7 +100,7 @@ Viktig prinsipp: lookup er den eneste operasjonen som snakker med eksterne tjene
 Secrets i Fly.io, fordelt på de to appene – ingen av dem skal ha den andres:
 
 - **`hyllis` (web):** `DATABASE_URL` (Supabase Postgres), `SUPABASE_URL` / `SUPABASE_ANON_KEY` (login/refresh/JWKS). `API_URL` står som vanlig env i `fly.toml`. Skal **ikke** ha `REDIS_URL`, `GOOGLE_BOOKS_API_KEY` eller `SUPABASE_SERVICE_ROLE_KEY`
-- **`hyllis-api` (oppslag):** `REDIS_URL` (Fly Redis/Upstash), `SUPABASE_URL` (JWKS for token-verifisering), `GOOGLE_BOOKS_API_KEY` (server-side kun). Skal **ikke** ha `DATABASE_URL`
+- **`hyllis-api` (oppslag):** `REDIS_URL` (Fly Redis/Upstash), `GOOGLE_BOOKS_API_KEY` (server-side kun). Skal **ikke** ha `DATABASE_URL` eller Supabase-secrets
 - `PORT` (web 8080, API 8081), og i kombinert lokal modus `API_PORT` (default 8081, kun loopback)
 
 ### Lokal utvikling
@@ -111,7 +111,7 @@ Secrets i Fly.io, fordelt på de to appene – ingen av dem skal ha den andres:
 
 ## Driftsnotater
 
-- Deploy (`.github/workflows/fly-deploy.yml`) kjører web-appen først (`fly.toml`, eier DB og migrasjoner), så oppslags-API-et (`fly.api.toml`, `--no-public-ips`). Rekkefølgen er trygg fordi web-appen kun bruker `GET /v1/lookup`, som alle API-versjoner har. Hver app har sitt eget app-scopede deploy-token som GitHub-secret: `FLY_API_TOKEN_API` (hyllis-api) og `FLY_API_TOKEN` (hyllis)
+- Deploy (`.github/workflows/fly-deploy.yml`) kjører oppslags-API-et først (`fly.api.toml`, offentlige IP-er), så web-appen (`fly.toml`, eier DB og migrasjoner). Rekkefølgen er trygg fordi API-et tar imot kall både med og uten token. Hver app har sitt eget app-scopede deploy-token som GitHub-secret: `FLY_API_TOKEN_API` (hyllis-api) og `FLY_API_TOKEN` (hyllis)
 - Ingen av appene har lokal persistent state – all data i Postgres/Redis, så appen kan restartes/skaleres fritt
 - Ingen Fly Volume nødvendig
 - `DATABASE_URL` peker til ekstern Supabase-instans

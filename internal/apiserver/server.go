@@ -5,9 +5,8 @@
 // (internal/webapp + internal/shelf), which calls this API through the
 // client in internal/api only when it needs to resolve an unknown ISBN.
 //
-// Every /v1 route requires "Authorization: Bearer <Supabase access token>".
-// The token is verified here, independently of whichever client sent it, so
-// the API can't be used as an anonymous proxy to the providers.
+// The API is public: anyone can call it without logging in. The web app
+// reaches it privately over Flycast; everyone else uses its public address.
 package apiserver
 
 import (
@@ -16,20 +15,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/larskristianhaga/hyllis.no/internal/api"
-	"github.com/larskristianhaga/hyllis.no/internal/auth"
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 	"github.com/larskristianhaga/hyllis.no/internal/lookup"
 )
-
-// TokenVerifier validates a Supabase access token. *auth.Verifier
-// implements it.
-type TokenVerifier interface {
-	Verify(token string) (auth.Claims, error)
-}
 
 // Resolver resolves an ISBN to book metadata. *lookup.Service implements it.
 type Resolver interface {
@@ -38,9 +29,8 @@ type Resolver interface {
 
 // Deps are the API's backing services.
 type Deps struct {
-	Lookup   Resolver
-	Verifier TokenVerifier
-	Log      *slog.Logger
+	Lookup Resolver
+	Log    *slog.Logger
 }
 
 // maxBodyBytes bounds request bodies. No route takes one today.
@@ -48,13 +38,11 @@ const maxBodyBytes = 64 << 10
 
 // Handler returns the API's routes.
 func Handler(d Deps) http.Handler {
-	authed := requireBearer(d.Verifier)
-
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	mux.Handle("GET /v1/lookup/{isbn}", authed(lookupISBN(d.Lookup, d.Log)))
+	mux.Handle("GET /v1/lookup/{isbn}", lookupISBN(d.Lookup, d.Log))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, api.CodeNotFound, "no such endpoint")
 	})
@@ -92,25 +80,6 @@ func lookupISBN(resolver Resolver, log *slog.Logger) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, b)
-	}
-}
-
-// requireBearer verifies the Bearer access token on every request it wraps.
-func requireBearer(v TokenVerifier) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if !ok || token == "" {
-				writeError(w, http.StatusUnauthorized, api.CodeUnauthorized, "missing bearer token")
-				return
-			}
-			claims, err := v.Verify(token)
-			if err != nil || claims.UserID() == "" {
-				writeError(w, http.StatusUnauthorized, api.CodeUnauthorized, "invalid or expired token")
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
 	}
 }
 

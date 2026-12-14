@@ -22,7 +22,7 @@ import (
 // (internal/apiserver). *api.Client implements it. It is the web app's only
 // route to the external book providers; it saves nothing.
 type LookupAPI interface {
-	Lookup(ctx context.Context, token, isbn string) (*book.Book, error)
+	Lookup(ctx context.Context, isbn string) (*book.Book, error)
 	// Warm wakes the API (GET /health) without waiting on a lookup.
 	Warm(ctx context.Context) error
 }
@@ -126,11 +126,6 @@ type manualEntryFormData struct {
 
 func newHandlers(render *web.Renderer, shelfSvc *shelf.Service, lookupAPI LookupAPI, authClient *auth.Client, log *slog.Logger) *handlers {
 	return &handlers{render: render, shelf: shelfSvc, lookup: lookupAPI, auth: authClient, log: log}
-}
-
-// token is the logged-in user's access token, forwarded to the lookup API.
-func token(r *http.Request) string {
-	return auth.AccessTokenFromContext(r.Context())
 }
 
 // userID is the logged-in user's id from their verified session. Every
@@ -432,7 +427,7 @@ func (h *handlers) scanSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	b, err := h.lookup.Lookup(r.Context(), token(r), isbn)
+	b, err := h.lookup.Lookup(r.Context(), isbn)
 	if api.IsCode(err, api.CodeNotFound) {
 		h.render.Partial(w, "manual-entry-form", manualEntryFormData{ISBN: isbn})
 		return
