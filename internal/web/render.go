@@ -141,6 +141,7 @@ var sourceLabels = map[string]string{
 	"open_library":  "Open Library",
 	"nb":            "Nasjonalbiblioteket",
 	"bibliotekenes": "Bibliotekenes",
+	"norli":         "Norli",
 	"manual":        "Manuelt registrert",
 }
 

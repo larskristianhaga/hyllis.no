@@ -146,6 +146,7 @@ func apiServers(ctx context.Context, logger *slog.Logger, addr string) ([]*http.
 		lookup.NewOpenLibraryProvider(),
 		lookup.NewNBProvider(),
 		lookup.NewBibliotekenesProvider(),
+		lookup.NewNorliProvider(),
 	}, logger)
 
 	srv := apiserver.New(addr, apiserver.Deps{
