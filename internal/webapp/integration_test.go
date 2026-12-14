@@ -21,6 +21,7 @@ import (
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 	"github.com/larskristianhaga/hyllis.no/internal/library"
 	"github.com/larskristianhaga/hyllis.no/internal/lookup"
+	"github.com/larskristianhaga/hyllis.no/internal/shelf"
 	"github.com/larskristianhaga/hyllis.no/internal/user"
 	"github.com/larskristianhaga/hyllis.no/internal/web"
 )
@@ -43,16 +44,13 @@ func (stubResolver) Resolve(_ context.Context, isbn string) (*book.Book, error) 
 	return nil, lookup.ErrNotFound
 }
 
-// newStack runs a real API server (in-memory repos) and returns web
-// handlers talking to it over HTTP — the same wiring as production, minus
-// Supabase.
+// newStack runs a real lookup API server and returns web handlers that
+// call it over HTTP for lookups and use an in-memory shelf for everything
+// else — the same wiring as production, minus Postgres and Supabase.
 func newStack(t *testing.T) *handlers {
 	t.Helper()
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv := httptest.NewServer(apiserver.Handler(apiserver.Deps{
-		Books:    book.NewMemoryRepository(nil),
-		Library:  library.NewMemoryRepository(),
-		Users:    user.NewMemoryRepository(),
 		Lookup:   stubResolver{},
 		Verifier: stubVerifier{},
 		Log:      discard,
@@ -63,7 +61,8 @@ func newStack(t *testing.T) *handlers {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newHandlers(render, api.NewClient(srv.URL), nil, discard)
+	shelfSvc := shelf.NewService(book.NewMemoryRepository(nil), library.NewMemoryRepository(), user.NewMemoryRepository(), discard)
+	return newHandlers(render, shelfSvc, api.NewClient(srv.URL), nil, discard)
 }
 
 // call runs handler h for an authenticated request.
@@ -86,7 +85,7 @@ func call(h http.HandlerFunc, method, target string, form url.Values, pathID str
 	return rec
 }
 
-func TestWebAppOverAPI(t *testing.T) {
+func TestWebAppWithLookupAPI(t *testing.T) {
 	h := newStack(t)
 
 	// Unknown ISBN → manual-entry form.
@@ -136,8 +135,8 @@ func TestWebAppOverAPI(t *testing.T) {
 		t.Fatalf("search should match only Sult: %s", body)
 	}
 
-	// Find the entry id via the API-backed owned lookup.
-	it, err := h.api.GetByISBN(context.Background(), "tok", "9788202000001")
+	// Find the entry id via the shelf.
+	it, err := h.shelf.GetByISBN(context.Background(), "u1", "9788202000001")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,11 +188,11 @@ func TestWebAppOverAPI(t *testing.T) {
 	r = r.WithContext(auth.ContextWithSession(r.Context(), claims, "tok"))
 	imp := httptest.NewRecorder()
 	h.libraryImport(imp, r)
-	res, err := h.api.List(context.Background(), "tok", api.ListOptions{PerPage: -1})
+	res, err := h.shelf.List(context.Background(), "u1", shelf.ListOptions{PerPage: -1})
 	if err != nil || res.Total != 2 {
 		t.Fatalf("after import total = %+v, %v; body: %s", res, err, imp.Body.String())
 	}
-	back, err := h.api.GetByISBN(context.Background(), "tok", "9788202000001")
+	back, err := h.shelf.GetByISBN(context.Background(), "u1", "9788202000001")
 	if err != nil || back.Status != library.StatusRead || back.Notes != "Fin" {
 		t.Fatalf("re-imported entry = %+v, %v", back, err)
 	}

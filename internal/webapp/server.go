@@ -1,9 +1,10 @@
 // Package webapp is hyllis' web app service: server-rendered HTML + HTMX
-// pages, static assets and the Supabase login/register/logout flow. It owns
-// no data — every book/library operation goes to the JSON API
-// (internal/apiserver) through LibraryAPI, authenticated with the logged-in
-// user's own Supabase access token. It needs no database, Redis or ISBN
-// provider credentials.
+// pages, static assets, the Supabase login/register/logout flow, and the
+// user's own bookshelf. It reads and writes the bookshelf directly in
+// Postgres through internal/shelf. The only thing it delegates is resolving
+// an unknown ISBN, which goes to the lookup API (internal/apiserver) through
+// LookupAPI, authenticated with the logged-in user's Supabase access token.
+// It needs no Redis or ISBN provider credentials.
 package webapp
 
 import (
@@ -12,15 +13,17 @@ import (
 	"time"
 
 	"github.com/larskristianhaga/hyllis.no/internal/auth"
+	"github.com/larskristianhaga/hyllis.no/internal/shelf"
 	"github.com/larskristianhaga/hyllis.no/internal/web"
 )
 
 // New builds an *http.Server listening on addr with all routes registered.
+// shelfSvc backs every bookshelf page, lookupAPI resolves scanned ISBNs, and
 // verifier/authClient drive the Supabase Auth session: verifier validates
 // access tokens (see auth.Middleware), authClient issues/refreshes/revokes
 // them and backs the login/register/logout handlers.
-func New(addr string, render *web.Renderer, libraryAPI LibraryAPI, verifier *auth.Verifier, authClient *auth.Client, log *slog.Logger) *http.Server {
-	h := newHandlers(render, libraryAPI, authClient, log)
+func New(addr string, render *web.Renderer, shelfSvc *shelf.Service, lookupAPI LookupAPI, verifier *auth.Verifier, authClient *auth.Client, log *slog.Logger) *http.Server {
+	h := newHandlers(render, shelfSvc, lookupAPI, authClient, log)
 	requireAuth := auth.Middleware(verifier, authClient)
 	optionalAuth := auth.Optional(verifier, authClient)
 
@@ -43,9 +46,7 @@ func New(addr string, render *web.Renderer, libraryAPI LibraryAPI, verifier *aut
 	// session.
 	mux.Handle("GET /scan", requireAuth(http.HandlerFunc(h.scanPage)))
 	mux.Handle("GET /library", requireAuth(http.HandlerFunc(h.libraryPage)))
-	// GET /books is an alias of /library's handler, matching this app's
-	// server-rendered-HTML architecture (the JSON API lives in
-	// internal/apiserver).
+	// GET /books is an alias of /library's handler.
 	mux.Handle("GET /books", requireAuth(http.HandlerFunc(h.libraryPage)))
 	mux.Handle("GET /books/search", requireAuth(http.HandlerFunc(h.librarySearch)))
 	mux.Handle("GET /books/{id}", requireAuth(http.HandlerFunc(h.bookDetail)))

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/larskristianhaga/hyllis.no/internal/api"
+	"github.com/larskristianhaga/hyllis.no/internal/shelf"
 )
 
 func TestSecurityHeaders(t *testing.T) {
@@ -90,7 +90,7 @@ func TestGzipResponses(t *testing.T) {
 func TestParseLibraryQuery(t *testing.T) {
 	r := httptest.NewRequest("GET", "/books/search?q=+sult+&sort=bogus&page=3", nil)
 	q := parseLibraryQuery(r)
-	if q.Q != "sult" || q.Field != defaultSearchField || q.Sort != api.SortNewest || q.Page != 3 {
+	if q.Q != "sult" || q.Field != defaultSearchField || q.Sort != shelf.SortNewest || q.Page != 3 {
 		t.Errorf("parseLibraryQuery = %+v", q)
 	}
 	if next := q.pageURL(4); !strings.Contains(next, "page=4") || !strings.Contains(next, "q=sult") {

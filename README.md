@@ -9,8 +9,8 @@ personal library. The user can later search/filter in their own library. Support
 
 Two services built from one binary/image:
 
-- **API** (`run-app api`, Fly app `hyllis-api`, [fly.api.toml](fly.api.toml)) – JSON API that owns Postgres, Redis and the external ISBN lookups. Private (Flycast only); every `/v1` request is authenticated with the end user's Supabase access token.
-- **Web app** (`run-app web`, Fly app `hyllis`, [fly.toml](fly.toml)) – HTMX pages and the Supabase login flow. Holds no data or data credentials; calls the API at `API_URL`.
+- **Web app** (`run-app web`, Fly app `hyllis`, [fly.toml](fly.toml)) – HTMX pages, the Supabase login flow and the user's bookshelf, read and written directly in Postgres. Calls the lookup API at `API_URL` only to resolve a scanned ISBN.
+- **Lookup API** (`run-app api`, Fly app `hyllis-api`, [fly.api.toml](fly.api.toml)) – resolves an ISBN via the Redis cache and the external providers (Google Books, Open Library, NB, bibliotekenes.no). No user data, no database. Private (Flycast only); every `/v1` request is authenticated with the end user's Supabase access token.
 
 ## Running locally
 
@@ -20,13 +20,15 @@ Without arguments the binary runs both services in one process (API on `127.0.0.
 docker run -it --rm -p 8080:8080 $(docker build -q .)
 ```
 
-## First-time setup of the API app on Fly
+## First-time setup on Fly
 
 ```bash
 fly apps create hyllis-api
 fly ips allocate-v6 --private -a hyllis-api
-fly secrets set -a hyllis-api DATABASE_URL=... REDIS_URL=... SUPABASE_URL=... GOOGLE_BOOKS_API_KEY=...
-fly deploy -c fly.api.toml --no-public-ips
+fly secrets set -a hyllis-api REDIS_URL=... SUPABASE_URL=... GOOGLE_BOOKS_API_KEY=...
+fly secrets set -a hyllis DATABASE_URL=... SUPABASE_URL=... SUPABASE_ANON_KEY=...
 fly deploy -c fly.toml
-fly secrets unset -a hyllis DATABASE_URL REDIS_URL GOOGLE_BOOKS_API_KEY SUPABASE_SERVICE_ROLE_KEY
+fly deploy -c fly.api.toml --no-public-ips
 ```
+
+The web app refuses to start in `web` mode without `DATABASE_URL`, and neither app should hold the other's secrets: `hyllis` has no `REDIS_URL`/`GOOGLE_BOOKS_API_KEY`, `hyllis-api` has no `DATABASE_URL`.

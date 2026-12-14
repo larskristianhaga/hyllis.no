@@ -1,6 +1,7 @@
-# Web app (HTMX pages + Supabase login). Holds no database/Redis/Google
-# Books credentials — all data goes through the API app (fly.api.toml),
-# reached over Fly's private network via Flycast.
+# Web app: HTMX pages, Supabase login and the user's bookshelf in Postgres
+# (secrets: DATABASE_URL, SUPABASE_URL, SUPABASE_ANON_KEY). Holds no Redis or
+# Google Books credentials — resolving a scanned ISBN goes to the lookup API
+# (fly.api.toml), reached over Fly's private network via Flycast.
 app = 'hyllis'
 primary_region = 'ams'
 
