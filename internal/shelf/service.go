@@ -234,7 +234,7 @@ func validateAdd(req *AddRequest) error {
 // 000005, 000006, 000010 and 000011).
 func validSource(s string) bool {
 	switch s {
-	case "google_books", "open_library", "nb", "bibliotekenes", "norli", "ark", "manual":
+	case "google_books", "open_library", "nb", "bibliotekenes", "norli", "ark", "platekompaniet", "manual":
 		return true
 	}
 	return false

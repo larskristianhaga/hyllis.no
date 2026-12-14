@@ -137,13 +137,14 @@ func initial(s string) string {
 // sourceLabels maps book.Book.Source values (as stored, per CLAUDE.md's
 // "kilde" field) to the human-readable names shown in the UI.
 var sourceLabels = map[string]string{
-	"google_books":  "Google Books",
-	"open_library":  "Open Library",
-	"nb":            "Nasjonalbiblioteket",
-	"bibliotekenes": "Bibliotekenes",
-	"norli":         "Norli",
-	"ark":           "ARK Bokhandel",
-	"manual":        "Manuelt registrert",
+	"google_books":   "Google Books",
+	"open_library":   "Open Library",
+	"nb":             "Nasjonalbiblioteket",
+	"bibliotekenes":  "Bibliotekenes",
+	"norli":          "Norli",
+	"ark":            "ARK Bokhandel",
+	"platekompaniet": "Platekompaniet",
+	"manual":         "Manuelt registrert",
 }
 
 // sourceLabel returns the full display name for a book's source. Unknown

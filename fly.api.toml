@@ -1,5 +1,5 @@
 # ISBN lookup API (Redis cache + Google Books, Open Library, NB,
-# bibliotekenes.no, Norli and ARK). Owns no user data and has no database access. Public:
+# bibliotekenes.no, Norli, ARK and Platekompaniet). Owns no user data and has no database access. Public:
 # anyone can call it without logging in, at https://hyllis-api.fly.dev. The
 # web app (fly.toml) also reaches it privately at http://hyllis-api.flycast.
 #
