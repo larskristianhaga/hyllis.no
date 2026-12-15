@@ -3,8 +3,8 @@ package lookup
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -12,16 +12,18 @@ import (
 )
 
 // cacheKeyPrefix namespaces every ISBN cache entry, per the project's
-// convention of keying resolved metadata as "isbn:<isbn13>".
-const cacheKeyPrefix = "isbn:"
+// convention of keying resolved metadata as "isbn:<isbn13>". Remembered
+// misses live under "isbn:miss:<isbn13>".
+const (
+	cacheKeyPrefix = "isbn:"
+	missKeyPrefix  = "isbn:miss:"
+)
 
-func cacheKey(isbn string) string {
-	return cacheKeyPrefix + isbn
-}
+func cacheKey(isbn string) string { return cacheKeyPrefix + isbn }
+func missKey(isbn string) string  { return missKeyPrefix + isbn }
 
-// RedisCache is a Cache backed by Redis. It stores each resolved Book as
-// JSON with no expiry — resolved ISBN metadata is shared across every user
-// and practically immutable, so there's nothing to invalidate.
+// RedisCache is a Cache backed by Redis. Each resolved Book is stored as
+// JSON; a remembered miss is a short-lived marker key.
 type RedisCache struct {
 	client redis.UniversalClient
 }
@@ -31,30 +33,46 @@ func NewRedisCache(client redis.UniversalClient) *RedisCache {
 	return &RedisCache{client: client}
 }
 
+// Get reads the book and the miss marker in one round trip.
 func (c *RedisCache) Get(ctx context.Context, isbn string) (*book.Book, error) {
-	raw, err := c.client.Get(ctx, cacheKey(isbn)).Bytes()
+	vals, err := c.client.MGet(ctx, cacheKey(isbn), missKey(isbn)).Result()
 	if err != nil {
-		if errors.Is(err, redis.Nil) {
-			return nil, ErrNotFound
-		}
 		return nil, fmt.Errorf("lookup: redis get: %w", err)
 	}
-
-	var b book.Book
-	if err := json.Unmarshal(raw, &b); err != nil {
-		return nil, fmt.Errorf("lookup: unmarshal cached book: %w", err)
+	if raw, ok := vals[0].(string); ok {
+		var b book.Book
+		if err := json.Unmarshal([]byte(raw), &b); err != nil {
+			return nil, fmt.Errorf("lookup: unmarshal cached book: %w", err)
+		}
+		return &b, nil
 	}
-	return &b, nil
+	if vals[1] != nil {
+		return nil, ErrCachedMiss
+	}
+	return nil, ErrNotFound
 }
 
-func (c *RedisCache) Set(ctx context.Context, isbn string, b *book.Book) error {
+// Set stores b for ttl (0 = no expiry) and clears any miss marker.
+func (c *RedisCache) Set(ctx context.Context, isbn string, b *book.Book, ttl time.Duration) error {
 	raw, err := json.Marshal(b)
 	if err != nil {
 		return fmt.Errorf("lookup: marshal book for cache: %w", err)
 	}
-	// 0 means no expiry — see the immutability rationale on RedisCache.
-	if err := c.client.Set(ctx, cacheKey(isbn), raw, 0).Err(); err != nil {
+	_, err = c.client.Pipelined(ctx, func(p redis.Pipeliner) error {
+		p.Set(ctx, cacheKey(isbn), raw, ttl)
+		p.Del(ctx, missKey(isbn))
+		return nil
+	})
+	if err != nil {
 		return fmt.Errorf("lookup: redis set: %w", err)
+	}
+	return nil
+}
+
+// SetMiss remembers for ttl that no provider knows isbn.
+func (c *RedisCache) SetMiss(ctx context.Context, isbn string, ttl time.Duration) error {
+	if err := c.client.Set(ctx, missKey(isbn), "1", ttl).Err(); err != nil {
+		return fmt.Errorf("lookup: redis set miss: %w", err)
 	}
 	return nil
 }
@@ -64,8 +82,9 @@ func (c *RedisCache) Set(ctx context.Context, isbn string, b *book.Book) error {
 // the providers, just without the caching layer.
 type NoopCache struct{}
 
-func (NoopCache) Get(context.Context, string) (*book.Book, error) { return nil, ErrNotFound }
-func (NoopCache) Set(context.Context, string, *book.Book) error   { return nil }
+func (NoopCache) Get(context.Context, string) (*book.Book, error)              { return nil, ErrNotFound }
+func (NoopCache) Set(context.Context, string, *book.Book, time.Duration) error { return nil }
+func (NoopCache) SetMiss(context.Context, string, time.Duration) error         { return nil }
 
 var (
 	_ Cache = (*RedisCache)(nil)

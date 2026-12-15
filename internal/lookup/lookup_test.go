@@ -16,8 +16,9 @@ import (
 // without any real cache or network dependency.
 
 type fakeCache struct {
-	get func(ctx context.Context, isbn string) (*book.Book, error)
-	set func(ctx context.Context, isbn string, b *book.Book) error
+	get     func(ctx context.Context, isbn string) (*book.Book, error)
+	set     func(ctx context.Context, isbn string, b *book.Book, ttl time.Duration) error
+	setMiss func(ctx context.Context, isbn string, ttl time.Duration) error
 }
 
 func (f fakeCache) Get(ctx context.Context, isbn string) (*book.Book, error) {
@@ -27,11 +28,18 @@ func (f fakeCache) Get(ctx context.Context, isbn string) (*book.Book, error) {
 	return f.get(ctx, isbn)
 }
 
-func (f fakeCache) Set(ctx context.Context, isbn string, b *book.Book) error {
+func (f fakeCache) Set(ctx context.Context, isbn string, b *book.Book, ttl time.Duration) error {
 	if f.set == nil {
 		return nil
 	}
-	return f.set(ctx, isbn, b)
+	return f.set(ctx, isbn, b, ttl)
+}
+
+func (f fakeCache) SetMiss(ctx context.Context, isbn string, ttl time.Duration) error {
+	if f.setMiss == nil {
+		return nil
+	}
+	return f.setMiss(ctx, isbn, ttl)
 }
 
 type fakeProvider struct {
@@ -102,7 +110,7 @@ func TestService_Resolve_AllProvidersQueriedAndPriorityWins(t *testing.T) {
 	}}
 
 	var cached *book.Book
-	cache.set = func(_ context.Context, isbn string, b *book.Book) error {
+	cache.set = func(_ context.Context, isbn string, b *book.Book, _ time.Duration) error {
 		cached = b
 		return nil
 	}

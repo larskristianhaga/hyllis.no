@@ -5,7 +5,9 @@
 // are queried concurrently (to cut latency — waiting on each one in turn is
 // slow), but the *result* still respects the documented priority order: if
 // several providers hit, the earliest one in the configured list wins,
-// exactly as a sequential try-in-order chain would have picked. It has no
+// exactly as a sequential try-in-order chain would have picked. Resolve
+// returns as soon as that winner is known, and gives up on slow
+// higher-priority providers after a soft deadline (see Service). It has no
 // dependency on any concrete storage or transport implementation beyond the
 // Cache/Provider interfaces below — callers are responsible for persisting
 // the resolved book.
@@ -14,8 +16,11 @@ package lookup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
-	"sync"
+	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 )
@@ -24,6 +29,10 @@ import (
 // Service.Resolve when the cache and every provider miss (or fail) for an
 // ISBN — the caller should offer manual entry at that point.
 var ErrNotFound = errors.New("lookup: not found")
+
+// ErrCachedMiss is returned by Cache.Get when the cache remembers that no
+// provider knew the ISBN. It wraps ErrNotFound.
+var ErrCachedMiss = fmt.Errorf("%w (cached miss)", ErrNotFound)
 
 // Provider resolves a single ISBN against one external source of book
 // metadata. Implementations should return ErrNotFound (not a wrapped HTTP
@@ -38,85 +47,268 @@ type Provider interface {
 	Lookup(ctx context.Context, isbn string) (*book.Book, error)
 }
 
-// Cache is the ISBN metadata cache (Redis in production). Implementations
-// don't need to expire entries — resolved book metadata is treated as
-// practically immutable.
+// Cache is the ISBN metadata cache (Redis in production).
 type Cache interface {
+	// Get returns the cached book, ErrCachedMiss if the ISBN is remembered
+	// as unknown to every provider, or ErrNotFound if nothing is cached.
 	Get(ctx context.Context, isbn string) (*book.Book, error)
-	Set(ctx context.Context, isbn string, b *book.Book) error
+	// Set caches b. ttl 0 means no expiry.
+	Set(ctx context.Context, isbn string, b *book.Book, ttl time.Duration) error
+	// SetMiss remembers for ttl that no provider knows isbn.
+	SetMiss(ctx context.Context, isbn string, ttl time.Duration) error
 }
 
-// Service resolves ISBNs by checking the cache, then trying each provider
-// in order.
+// Defaults for Service. They are fields on Service so tests can shrink them.
+const (
+	// defaultSoftDeadline is how long, from the start of a round, Resolve
+	// waits for slow higher-priority providers before settling for a
+	// lower-priority hit. Providers' own HTTP timeouts are 5s; nobody should
+	// wait that long for a scan.
+	defaultSoftDeadline = 2 * time.Second
+	// defaultHardDeadline bounds a whole provider round, whatever happens.
+	defaultHardDeadline = 6 * time.Second
+	// defaultMissTTL is how long "no provider knows this ISBN" is cached.
+	// Short enough that a newly published book shows up within a day.
+	defaultMissTTL = 24 * time.Hour
+	// defaultPartialTTL is how long a hit picked before every
+	// higher-priority provider answered is cached, so it gets another go.
+	defaultPartialTTL = 24 * time.Hour
+	// Breaker settings: skip a provider for a minute after 5 failures in a row.
+	defaultBreakerThreshold = 5
+	defaultBreakerCooldown  = time.Minute
+)
+
+// Service resolves ISBNs by checking the cache, then querying every
+// provider concurrently and picking the highest-priority hit.
 type Service struct {
 	cache     Cache
 	providers []Provider
+	breakers  []*breaker
 	log       *slog.Logger
+	flight    singleflight.Group
+
+	softDeadline time.Duration
+	hardDeadline time.Duration
+	missTTL      time.Duration
+	partialTTL   time.Duration
 }
 
-// NewService builds a Service. providers are tried in the given order.
+// NewService builds a Service. providers are in priority order, highest
+// first.
 func NewService(cache Cache, providers []Provider, log *slog.Logger) *Service {
-	return &Service{cache: cache, providers: providers, log: log}
+	breakers := make([]*breaker, len(providers))
+	for i := range breakers {
+		breakers[i] = newBreaker(defaultBreakerThreshold, defaultBreakerCooldown)
+	}
+	return &Service{
+		cache:        cache,
+		providers:    providers,
+		breakers:     breakers,
+		log:          log,
+		softDeadline: defaultSoftDeadline,
+		hardDeadline: defaultHardDeadline,
+		missTTL:      defaultMissTTL,
+		partialTTL:   defaultPartialTTL,
+	}
 }
 
 // Resolve looks up isbn in the cache first (always awaited before anything
-// else), then queries every provider concurrently — sequential round-trips
-// to three external APIs is the slow path this avoids. Despite running in
-// parallel, the winning result still respects the configured provider
-// order: if several providers hit for the same ISBN, the earliest one in
-// the list wins, matching what a sequential try-in-order chain would have
-// picked. A cache error is treated as a miss (the providers are still
-// tried) rather than failing the request. Any hit is best-effort written
-// back to the cache before it's returned. If nothing resolves the ISBN,
-// Resolve returns ErrNotFound.
+// else). A cached miss returns ErrNotFound straight away. Otherwise every
+// provider is queried concurrently; concurrent Resolve calls for the same
+// ISBN share one provider round. A cache error is treated as a miss rather
+// than failing the request. If nothing resolves the ISBN, Resolve returns
+// ErrNotFound.
 func (s *Service) Resolve(ctx context.Context, isbn string) (*book.Book, error) {
-	if b, err := s.cache.Get(ctx, isbn); err == nil {
+	b, err := s.cache.Get(ctx, isbn)
+	switch {
+	case err == nil:
 		s.log.Info("lookup: resolved", "source", "cache", "isbn", isbn)
 		return b, nil
-	} else if !errors.Is(err, ErrNotFound) {
+	case errors.Is(err, ErrCachedMiss):
+		s.log.Info("lookup: not found", "source", "cache", "isbn", isbn)
+		return nil, ErrNotFound
+	case !errors.Is(err, ErrNotFound):
 		s.log.Warn("lookup: cache get failed, falling through to providers", "isbn", isbn, "error", err)
 	}
 
-	type outcome struct {
-		book *book.Book
-		err  error
+	// The shared round must outlive any single caller that gives up, so it
+	// runs detached from ctx; it is bounded by hardDeadline instead.
+	ch := s.flight.DoChan(isbn, func() (any, error) {
+		return s.resolveProviders(context.WithoutCancel(ctx), isbn)
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		// Every caller gets its own copy of the shared result.
+		cp := *res.Val.(*book.Book)
+		return &cp, nil
 	}
+}
 
-	outcomes := make([]outcome, len(s.providers))
-	var wg sync.WaitGroup
+type providerState int
+
+const (
+	statePending providerState = iota
+	stateHit
+	stateMiss   // clean ErrNotFound
+	stateFailed // error, timeout or skipped by its breaker
+)
+
+type providerResult struct {
+	i    int
+	book *book.Book
+	err  error
+}
+
+// resolveProviders runs one provider round for isbn. It returns as soon as
+// the winner is certain: a provider has a hit and every higher-priority
+// provider has already answered. If that takes longer than softDeadline,
+// it settles for the best hit it has (or the first one to arrive after the
+// deadline). Providers still running when it returns are cancelled.
+func (s *Service) resolveProviders(parent context.Context, isbn string) (*book.Book, error) {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(parent, s.hardDeadline)
+	defer cancel()
+
+	states := make([]providerState, len(s.providers))
+	books := make([]*book.Book, len(s.providers))
+	results := make(chan providerResult, len(s.providers))
+	pending := 0
+
 	for i, p := range s.providers {
-		wg.Add(1)
-		go func(i int, p Provider) {
-			defer wg.Done()
-			s.log.Info("lookup: trying provider", "provider", p.Name(), "isbn", isbn)
-			b, err := p.Lookup(ctx, isbn)
-			if err != nil {
-				if errors.Is(err, ErrNotFound) {
-					s.log.Info("lookup: provider response", "provider", p.Name(), "isbn", isbn, "result", "not_found")
-				} else {
-					s.log.Warn("lookup: provider response", "provider", p.Name(), "isbn", isbn, "result", "error", "error", err)
-				}
-				outcomes[i] = outcome{err: err}
-				return
-			}
-			b.Source = p.Name()
-			s.log.Info("lookup: provider response", "provider", p.Name(), "isbn", isbn, "result", "hit", "title", b.Title)
-			outcomes[i] = outcome{book: b}
-		}(i, p)
-	}
-	wg.Wait()
-
-	for _, o := range outcomes {
-		if o.book == nil {
+		if !s.breakers[i].allow() {
+			s.log.Info("lookup: provider skipped, circuit open", "provider", p.Name(), "isbn", isbn)
+			states[i] = stateFailed
 			continue
 		}
-		s.log.Info("lookup: resolved", "source", o.book.Source, "isbn", isbn, "title", o.book.Title)
-		if err := s.cache.Set(ctx, isbn, o.book); err != nil {
-			s.log.Warn("lookup: cache set failed", "isbn", isbn, "error", err)
-		}
-		return o.book, nil
+		pending++
+		go s.query(ctx, i, p, isbn, results)
 	}
 
-	s.log.Info("lookup: no provider resolved isbn", "isbn", isbn)
+	soft := time.NewTimer(s.softDeadline)
+	defer soft.Stop()
+	softC := soft.C
+	pastSoft := false
+
+	for {
+		// Is the winner already certain?
+		if i, ok := certainWinner(states); ok {
+			if i < 0 {
+				break // everyone answered, nobody hit
+			}
+			return s.finish(ctx, isbn, books[i], true, start)
+		}
+		if pastSoft {
+			if i := bestHit(states); i >= 0 {
+				return s.finish(ctx, isbn, books[i], false, start)
+			}
+		}
+		if pending == 0 {
+			break
+		}
+
+		select {
+		case r := <-results:
+			pending--
+			if r.err == nil {
+				states[r.i], books[r.i] = stateHit, r.book
+			} else if errors.Is(r.err, ErrNotFound) {
+				states[r.i] = stateMiss
+			} else {
+				states[r.i] = stateFailed
+			}
+		case <-softC:
+			softC, pastSoft = nil, true
+		}
+	}
+
+	// Only remember a miss when every provider cleanly said so; a failure
+	// or skipped provider might have known the book.
+	clean := true
+	for _, st := range states {
+		if st != stateMiss {
+			clean = false
+			break
+		}
+	}
+	if clean && len(states) > 0 {
+		if err := s.cache.SetMiss(ctx, isbn, s.missTTL); err != nil {
+			s.log.Warn("lookup: cache set miss failed", "isbn", isbn, "error", err)
+		}
+	}
+	s.log.Info("lookup: no provider resolved isbn", "isbn", isbn, "cached_miss", clean, "elapsed_ms", time.Since(start).Milliseconds())
 	return nil, ErrNotFound
+}
+
+// query runs one provider and reports to results and to its breaker.
+func (s *Service) query(ctx context.Context, i int, p Provider, isbn string, results chan<- providerResult) {
+	s.log.Info("lookup: trying provider", "provider", p.Name(), "isbn", isbn)
+	b, err := p.Lookup(ctx, isbn)
+
+	var o outcome
+	switch {
+	case err == nil:
+		o = outcomeOK
+		b.Source = p.Name()
+		s.log.Info("lookup: provider response", "provider", p.Name(), "isbn", isbn, "result", "hit", "title", b.Title)
+	case errors.Is(err, ErrNotFound):
+		o = outcomeOK
+		s.log.Info("lookup: provider response", "provider", p.Name(), "isbn", isbn, "result", "not_found")
+	case errors.Is(ctx.Err(), context.Canceled):
+		// We stopped waiting for it; that says nothing about the provider.
+		o = outcomeIgnored
+		s.log.Info("lookup: provider response", "provider", p.Name(), "isbn", isbn, "result", "cancelled")
+	default:
+		o = outcomeFailure
+		s.log.Warn("lookup: provider response", "provider", p.Name(), "isbn", isbn, "result", "error", "error", err)
+	}
+	if s.breakers[i].record(o) {
+		s.log.Warn("lookup: circuit opened, skipping provider for a while", "provider", p.Name())
+	}
+	results <- providerResult{i: i, book: b, err: err}
+}
+
+// certainWinner reports whether the round's result is settled: the index of
+// the first hit when every provider before it has answered, or -1 when every
+// provider answered and none hit.
+func certainWinner(states []providerState) (int, bool) {
+	for i, st := range states {
+		switch st {
+		case statePending:
+			return 0, false
+		case stateHit:
+			return i, true
+		}
+	}
+	return -1, true
+}
+
+// bestHit returns the index of the highest-priority hit so far, or -1.
+func bestHit(states []providerState) int {
+	for i, st := range states {
+		if st == stateHit {
+			return i
+		}
+	}
+	return -1
+}
+
+// finish caches and returns a hit. A certain winner is cached for good; a
+// hit picked past the soft deadline, while a higher-priority provider was
+// still out, is cached for partialTTL so it gets another chance later.
+func (s *Service) finish(ctx context.Context, isbn string, b *book.Book, certain bool, start time.Time) (*book.Book, error) {
+	ttl := time.Duration(0)
+	if !certain {
+		ttl = s.partialTTL
+	}
+	s.log.Info("lookup: resolved", "source", b.Source, "isbn", isbn, "title", b.Title,
+		"certain", certain, "elapsed_ms", time.Since(start).Milliseconds())
+	if err := s.cache.Set(ctx, isbn, b, ttl); err != nil {
+		s.log.Warn("lookup: cache set failed", "isbn", isbn, "error", err)
+	}
+	return b, nil
 }
