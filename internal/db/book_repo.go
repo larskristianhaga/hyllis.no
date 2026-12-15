@@ -178,6 +178,33 @@ func (r *BookRepository) Update(ctx context.Context, b *book.Book) error {
 	return nil
 }
 
+// Swap writes next's metadata to the row old.ID only if every metadata
+// column still matches old (IS NOT DISTINCT FROM, so NULLs compare equal),
+// in one UPDATE — two concurrent enrichments can't silently undo each
+// other. Empty strings are written as NULL, as in Create/Update, and an
+// old empty value matches both NULL and ”.
+func (r *BookRepository) Swap(ctx context.Context, old, next *book.Book) (bool, error) {
+	m := fromBook(next)
+	res, err := r.db.NewUpdate().
+		Model(m).
+		Column("title", "author", "publisher", "year", "cover_url", "language", "pages", "source").
+		Where("id = ?", old.ID).
+		Where("title = ?", old.Title).
+		Where("author = ?", old.Author).
+		Where("NULLIF(publisher, '') IS NOT DISTINCT FROM ?", nullableString(old.Publisher)).
+		Where("year IS NOT DISTINCT FROM ?", nullableInt(old.Year)).
+		Where("NULLIF(cover_url, '') IS NOT DISTINCT FROM ?", nullableString(old.CoverURL)).
+		Where("NULLIF(language, '') IS NOT DISTINCT FROM ?", nullableString(old.Language)).
+		Where("pages IS NOT DISTINCT FROM ?", nullableInt(old.Pages)).
+		Where("source = ?", old.Source).
+		Exec(ctx)
+	if err != nil {
+		return false, fmt.Errorf("db: swap book: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
 func (r *BookRepository) Delete(ctx context.Context, id string) error {
 	res, err := r.db.NewDelete().Model((*bookModel)(nil)).Where("id = ?", id).Exec(ctx)
 	if err != nil {

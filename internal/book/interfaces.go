@@ -21,6 +21,11 @@ type Repository interface {
 	List(ctx context.Context) ([]*Book, error)
 	Search(ctx context.Context, query string) ([]*Book, error)
 	Update(ctx context.Context, b *Book) error
+	// Swap replaces the metadata of the row old.ID with next's, but only if
+	// the row still holds exactly old's metadata (compare-and-swap). It
+	// reports whether it swapped; false means someone changed the row in
+	// between, and the caller should re-read and retry.
+	Swap(ctx context.Context, old, next *Book) (bool, error)
 	Delete(ctx context.Context, id string) error
 }
 

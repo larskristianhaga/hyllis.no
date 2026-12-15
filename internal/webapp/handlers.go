@@ -422,10 +422,21 @@ func (h *handlers) scanSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Already in this user's library: say so right away, without spending
-	// a lookup (cache or external APIs) on a book we already have. Any
-	// error counts as "not owned" — the save path handles duplicates too.
+	// Already in this user's library: say so, without spending a lookup on
+	// a book we already know in full. If the shared row still lacks
+	// something (a cover, say, or it was typed in by hand), scanning it
+	// again is a chance to fill the gap for everyone who owns it. Any error
+	// counts as "not owned" — the save path handles duplicates too.
 	if owned, err := h.shelf.GetByISBN(r.Context(), userID(r), isbn); err == nil {
+		if owned.Book.Incomplete() {
+			if found, err := h.lookup.Lookup(r.Context(), isbn); err == nil {
+				if enriched := h.enrich(r, found); enriched != nil {
+					owned.Book = *enriched
+				}
+			} else if !api.IsCode(err, api.CodeNotFound) {
+				h.log.Warn("scan: re-lookup of owned book failed", "isbn", isbn, "error", err)
+			}
+		}
 		h.render.Partial(w, "scan-item", scanItemData{State: scanOwned, Book: itemView(owned), ISBN: isbn})
 		return
 	}
@@ -441,12 +452,38 @@ func (h *handlers) scanSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Someone else may already have this ISBN on their shelf: let this
+	// lookup fill whatever the shared row lacks, and show (and save) the
+	// merged book, which may also have fields today's lookup didn't.
+	if enriched := h.enrich(r, b); enriched != nil {
+		b = enriched
+	}
+
 	if r.FormValue("auto") == "true" {
 		h.addAndRender(w, r, shelf.AddRequest{Book: *b}, "Fant boken, men kunne ikke lagre den. Prøv igjen.")
 		return
 	}
 
 	h.render.Partial(w, "scan-item", scanItemData{State: scanPreview, Book: b, ISBN: isbn})
+}
+
+// enrich merges a book the lookup API just resolved into the shared books
+// row for its ISBN (shelf.Service.Enrich), so scans help each other. It
+// returns the stored, merged book, or nil when no one has the ISBN yet or
+// enriching failed (only logged: the scan itself still works). Only ever
+// called with lookup results — never with form or CSV data, which users
+// control.
+func (h *handlers) enrich(r *http.Request, found *book.Book) *book.Book {
+	stored, err := h.shelf.Enrich(r.Context(), *found)
+	if err != nil {
+		if !errors.Is(err, shelf.ErrNotFound) {
+			h.log.Warn("scan: enriching shared book failed", "isbn", found.ISBN, "error", err)
+		}
+		return nil
+	}
+	b := *stored
+	b.ID, b.CreatedAt = "", time.Time{}
+	return &b
 }
 
 // confirmSubmit backs the "Legg til" button on a preview row. It re-reads

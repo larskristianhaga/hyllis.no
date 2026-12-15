@@ -91,6 +91,48 @@ func (s *Service) GetByISBN(ctx context.Context, userID, isbn string) (*Item, er
 	return &it, nil
 }
 
+// enrichAttempts bounds Enrich's compare-and-swap retries.
+const enrichAttempts = 3
+
+// Enrich lets scans help each other: it merges found — a book the lookup
+// API just resolved, never anything a user typed or uploaded — into the
+// shared books row for the same ISBN (see book.Enrich), so a cover or other
+// field found by one user's scan shows up for everyone who owns the book.
+// It returns the stored book after merging, ErrNotFound if no one has the
+// ISBN yet (nothing to enrich; the save path creates the row), or the
+// stored book unchanged when found adds nothing.
+func (s *Service) Enrich(ctx context.Context, found book.Book) (*book.Book, error) {
+	found.ISBN = strings.TrimSpace(found.ISBN)
+	if !validSource(found.Source) {
+		return nil, ErrInvalidBook
+	}
+	for range enrichAttempts {
+		stored, err := s.books.GetByISBN(ctx, found.ISBN)
+		if err != nil {
+			return nil, notFound(err)
+		}
+		merged, changed := book.Enrich(*stored, found)
+		if !changed {
+			return stored, nil
+		}
+		swapped, err := s.books.Swap(ctx, stored, &merged)
+		if err != nil {
+			return nil, err
+		}
+		if swapped {
+			s.log.Info("shelf: enriched shared book", "isbn", found.ISBN, "from", found.Source,
+				"was_manual", stored.Source == "manual", "added_cover", stored.CoverURL == "" && merged.CoverURL != "")
+			return &merged, nil
+		}
+	}
+	// Someone kept changing the row under us; it's being enriched anyway.
+	stored, err := s.books.GetByISBN(ctx, found.ISBN)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	return stored, nil
+}
+
 // Add validates req and adds it to userID's library, or returns their
 // existing entry with Existed=true if they already have the book.
 func (s *Service) Add(ctx context.Context, userID string, req AddRequest) (*AddResult, error) {

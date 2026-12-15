@@ -1,0 +1,62 @@
+package book
+
+// Enrich merges a lookup result (found) into the stored, shared row for the
+// same ISBN (stored), so that one user's scan improves the book for every
+// user who owns it. It returns the merged book and whether anything changed.
+//
+// The rules:
+//   - found must come from a lookup provider; a "manual" (or source-less)
+//     book never changes a stored row, so a user's own typing can't
+//     rewrite metadata other users see.
+//   - A stored "manual" row is replaced by the provider's data: every
+//     non-empty field in found wins, and the source becomes found's. The
+//     book was typed in by hand because every provider missed it; now one
+//     knows it, its data is the better answer for everyone.
+//   - Any other stored row only has its empty fields filled. Existing
+//     values are never overwritten.
+//
+// ID, ISBN and CreatedAt always stay stored's.
+func Enrich(stored, found Book) (Book, bool) {
+	if found.Source == "" || found.Source == "manual" {
+		return stored, false
+	}
+	merged := stored
+	replace := stored.Source == "manual"
+
+	str := func(dst *string, src string) {
+		if src != "" && (replace || *dst == "") {
+			*dst = src
+		}
+	}
+	num := func(dst *int, src int) {
+		if src != 0 && (replace || *dst == 0) {
+			*dst = src
+		}
+	}
+	str(&merged.Title, found.Title)
+	str(&merged.Author, found.Author)
+	str(&merged.Publisher, found.Publisher)
+	num(&merged.Year, found.Year)
+	str(&merged.CoverURL, found.CoverURL)
+	str(&merged.Language, found.Language)
+	num(&merged.Pages, found.Pages)
+	if replace {
+		merged.Source = found.Source
+	}
+	merged.Sources = nil
+	return merged, !sameMetadata(stored, merged)
+}
+
+// sameMetadata reports whether a and b hold the same stored metadata.
+func sameMetadata(a, b Book) bool {
+	return a.Title == b.Title && a.Author == b.Author && a.Publisher == b.Publisher &&
+		a.Year == b.Year && a.CoverURL == b.CoverURL && a.Language == b.Language &&
+		a.Pages == b.Pages && a.Source == b.Source
+}
+
+// Incomplete reports whether a lookup could still improve b: it was typed
+// in by hand, or lacks a field providers may know (cover, publisher, ...).
+func (b Book) Incomplete() bool {
+	return b.Source == "manual" || b.Title == "" || b.Author == "" || b.Publisher == "" ||
+		b.Year == 0 || b.CoverURL == "" || b.Language == "" || b.Pages == 0
+}

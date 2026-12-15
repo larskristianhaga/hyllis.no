@@ -103,12 +103,31 @@ func TestResolve_CertainHitIsCachedForever(t *testing.T) {
 		ttl = d
 		return nil
 	}}
-	svc := fastService(cache, miss("google_books"), hit("nb", "Fra NB", 0))
+	svc := fastService(cache, miss("google_books"), hitBook("nb", fullBook("Fra NB"), 0))
 	if _, err := svc.Resolve(context.Background(), "123"); err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
 	if ttl != 0 {
 		t.Fatalf("cached with ttl %v, want 0 (forever)", ttl)
+	}
+}
+
+func TestResolve_CertainHitMissingFieldsExpires(t *testing.T) {
+	var ttl time.Duration = -1
+	cache := fakeCache{set: func(_ context.Context, _ string, _ *book.Book, d time.Duration) error {
+		ttl = d
+		return nil
+	}}
+	// Every provider answered, but nobody had a cover: cache it long, not
+	// for ever, so a provider that adds the cover later can fill the gap.
+	b := fullBook("Uten omslag")
+	b.CoverURL = ""
+	svc := fastService(cache, miss("google_books"), hitBook("nb", b, 0))
+	if _, err := svc.Resolve(context.Background(), "123"); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if ttl != svc.incompleteTTL || ttl == 0 {
+		t.Fatalf("cached with ttl %v, want incomplete ttl %v", ttl, svc.incompleteTTL)
 	}
 }
 
@@ -393,7 +412,7 @@ func TestResolve_FillWaitIsBoundedAndCachesPartially(t *testing.T) {
 	}
 }
 
-func TestResolve_WinnerWithGapsAndFailedOthersIsComplete(t *testing.T) {
+func TestResolve_WinnerWithGapsAndFailedOthersIsNotPartial(t *testing.T) {
 	var ttl time.Duration = -1
 	cache := fakeCache{set: func(_ context.Context, _ string, _ *book.Book, d time.Duration) error {
 		ttl = d
@@ -403,7 +422,9 @@ func TestResolve_WinnerWithGapsAndFailedOthersIsComplete(t *testing.T) {
 	if _, err := svc.Resolve(context.Background(), "123"); err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if ttl != 0 {
-		t.Fatalf("cached with ttl %v, want 0: nobody was cut off", ttl)
+	// Nobody was cut off, so it isn't partial — but it lacks fields, so it
+	// gets the long incomplete TTL rather than staying for ever.
+	if ttl != svc.incompleteTTL {
+		t.Fatalf("cached with ttl %v, want incomplete %v: nobody was cut off, but fields are missing", ttl, svc.incompleteTTL)
 	}
 }

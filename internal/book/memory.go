@@ -141,6 +141,23 @@ func (r *MemoryRepository) Update(_ context.Context, b *Book) error {
 	return nil
 }
 
+func (r *MemoryRepository) Swap(_ context.Context, old, next *Book) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	cur, exists := r.books[old.ID]
+	if !exists {
+		return false, fmt.Errorf("%w: id %q", ErrNotFound, old.ID)
+	}
+	if !sameMetadata(*cur, *old) {
+		return false, nil
+	}
+	copied := *next
+	copied.ID, copied.ISBN, copied.CreatedAt, copied.Sources = cur.ID, cur.ISBN, cur.CreatedAt, nil
+	r.books[old.ID] = &copied
+	return true, nil
+}
+
 func (r *MemoryRepository) Delete(_ context.Context, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

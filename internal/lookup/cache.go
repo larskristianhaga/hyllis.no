@@ -11,14 +11,15 @@ import (
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 )
 
-// cacheKeyPrefix namespaces every ISBN cache entry as "isbn:v2:<isbn13>";
-// remembered misses live under "isbn:v2:miss:<isbn13>". The version is
-// bumped whenever what a cached entry means changes: v2 entries are merged
-// from several providers and carry "sources", so the unmerged v1 entries
-// ("isbn:<isbn13>") are no longer read.
+// cacheKeyPrefix namespaces every ISBN cache entry as "isbn:v3:<isbn13>";
+// remembered misses live under "isbn:v3:miss:<isbn13>". The version is
+// bumped whenever what a cached entry means changes: v2 entries were merged
+// from several providers and carry "sources" (unlike v1, "isbn:<isbn13>");
+// v3 entries are only permanent when every field is set — a v2 entry could
+// be permanent while lacking a cover, so v2 is no longer read.
 const (
-	cacheKeyPrefix = "isbn:v2:"
-	missKeyPrefix  = "isbn:v2:miss:"
+	cacheKeyPrefix = "isbn:v3:"
+	missKeyPrefix  = "isbn:v3:miss:"
 )
 
 func cacheKey(isbn string) string { return cacheKeyPrefix + isbn }

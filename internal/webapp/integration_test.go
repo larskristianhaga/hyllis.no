@@ -42,6 +42,9 @@ func (stubResolver) Resolve(_ context.Context, isbn string) (*book.Book, error) 
 	if isbn == "9788202000001" {
 		return &book.Book{ISBN: isbn, Title: "Sult", Author: "Knut Hamsun", Source: "nb"}, nil
 	}
+	if isbn == "9788202000002" {
+		return &book.Book{ISBN: isbn, Title: "Markens grøde", Author: "Knut Hamsun", CoverURL: "https://c/mg.jpg", Source: "nb"}, nil
+	}
 	return nil, lookup.ErrNotFound
 }
 
@@ -262,5 +265,45 @@ func TestScanLogFlow(t *testing.T) {
 	rec = call(h.scanSubmit, "POST", "/books/scan", url.Values{"isbn": {"123"}}, "")
 	if !strings.Contains(rec.Body.String(), `data-state="error"`) {
 		t.Fatalf("invalid isbn should render an error row: %s", rec.Body.String())
+	}
+}
+
+// Scans help each other: a book saved by hand without a cover gets the
+// cover when someone else scans it, and so does the owner's own re-scan.
+func TestScanEnrichesSharedBook(t *testing.T) {
+	h := newStack(t)
+	ctx := context.Background()
+	const isbn = "9788202000002"
+
+	// u2 typed it in by hand earlier (no cover).
+	if _, err := h.shelf.Add(ctx, "u2", shelf.AddRequest{Book: book.Book{ISBN: isbn, Title: "markens grode", Author: "hamsun"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// u1 scans it: the preview shows the cover, and u2's copy gets it too.
+	rec := call(h.scanSubmit, "POST", "/books/scan", url.Values{"isbn": {isbn}}, "")
+	if !strings.Contains(rec.Body.String(), "https://c/mg.jpg") {
+		t.Fatalf("preview should show the found cover: %s", rec.Body.String())
+	}
+	it, err := h.shelf.GetByISBN(ctx, "u2", isbn)
+	if err != nil || it.Book.CoverURL != "https://c/mg.jpg" || it.Book.Source != "nb" || it.Book.Title != "Markens grøde" {
+		t.Fatalf("u2's book after u1's scan = %+v, %v", it, err)
+	}
+}
+
+func TestRescanOfOwnedBookFillsCover(t *testing.T) {
+	h := newStack(t)
+	ctx := context.Background()
+	const isbn = "9788202000002"
+
+	if _, err := h.shelf.Add(ctx, "u1", shelf.AddRequest{Book: book.Book{ISBN: isbn, Title: "Markens grøde", Author: "Knut Hamsun", Source: "nb"}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := call(h.scanSubmit, "POST", "/books/scan", url.Values{"isbn": {isbn}}, "")
+	if !strings.Contains(rec.Body.String(), `data-state="owned"`) {
+		t.Fatalf("re-scan should say the book is already owned: %s", rec.Body.String())
+	}
+	if it, err := h.shelf.GetByISBN(ctx, "u1", isbn); err != nil || it.Book.CoverURL != "https://c/mg.jpg" {
+		t.Fatalf("owned book after re-scan = %+v, %v", it, err)
 	}
 }

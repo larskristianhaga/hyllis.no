@@ -145,3 +145,34 @@ func TestBookRepository_Search(t *testing.T) {
 }
 
 var _ book.Repository = (*BookRepository)(nil)
+
+func TestBookRepository_Swap(t *testing.T) {
+	tx := withTx(t)
+	repo := NewBookRepository(tx)
+	ctx := context.Background()
+
+	b := &book.Book{ISBN: "9780000000009", Title: "Uten omslag", Author: "Ada", Source: "nb"}
+	if err := repo.Create(ctx, b); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	stored, err := repo.GetByID(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	next := *stored
+	next.CoverURL, next.Pages = "https://c/x.jpg", 120
+	if ok, err := repo.Swap(ctx, stored, &next); err != nil || !ok {
+		t.Fatalf("Swap (NULL columns match empty old values) = %v, %v", ok, err)
+	}
+	// stored is stale now: another swap from it must not overwrite.
+	stale := *stored
+	stale.Publisher = "P"
+	if ok, err := repo.Swap(ctx, stored, &stale); err != nil || ok {
+		t.Fatalf("stale Swap = %v, %v, want false, nil", ok, err)
+	}
+	got, err := repo.GetByID(ctx, b.ID)
+	if err != nil || got.CoverURL != "https://c/x.jpg" || got.Pages != 120 || got.Publisher != "" {
+		t.Fatalf("after swaps = %+v, %v", got, err)
+	}
+}

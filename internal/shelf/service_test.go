@@ -193,3 +193,35 @@ func TestProfile(t *testing.T) {
 		t.Errorf("Profile = %+v, %v", p, err)
 	}
 }
+
+// One user's scan finding a cover fills it in for every owner of the
+// shared book; a hand-typed row is upgraded to the provider's data.
+func TestEnrichHelpsOtherOwners(t *testing.T) {
+	s := newService()
+	ctx := context.Background()
+
+	if _, err := s.Add(ctx, "alice", shelf.AddRequest{Book: book.Book{ISBN: known, Title: "sult", Author: "hamsun"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Enrich(ctx, book.Book{ISBN: "9780000000000", Title: "X", Author: "Y", Source: "nb"}); !errors.Is(err, shelf.ErrNotFound) {
+		t.Fatalf("Enrich of unknown ISBN = %v, want ErrNotFound", err)
+	}
+
+	got, err := s.Enrich(ctx, book.Book{ISBN: known, Title: "Sult", Author: "Knut Hamsun", CoverURL: "https://c/sult.jpg", Source: "nb"})
+	if err != nil || got.CoverURL != "https://c/sult.jpg" || got.Source != "nb" || got.Title != "Sult" {
+		t.Fatalf("Enrich = %+v, %v", got, err)
+	}
+
+	it, err := s.GetByISBN(ctx, "alice", known)
+	if err != nil || it.Book.CoverURL != "https://c/sult.jpg" || it.Book.Source != "nb" {
+		t.Fatalf("alice's book after enrich = %+v, %v", it, err)
+	}
+
+	// A typed-in book (CSV import, manual form) never rewrites the row.
+	if _, err := s.Enrich(ctx, book.Book{ISBN: known, Title: "Hacked", CoverURL: "https://evil", Source: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if it, _ := s.GetByISBN(ctx, "alice", known); it.Book.Title != "Sult" || it.Book.CoverURL != "https://c/sult.jpg" {
+		t.Fatalf("manual Enrich changed the row: %+v", it.Book)
+	}
+}

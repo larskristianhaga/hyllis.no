@@ -77,6 +77,11 @@ const (
 	// defaultPartialTTL is how long a hit picked before every
 	// higher-priority provider answered is cached, so it gets another go.
 	defaultPartialTTL = 24 * time.Hour
+	// defaultIncompleteTTL is how long a certain, complete answer that still
+	// lacks fields (no provider had a cover, say) is cached. Long, since
+	// providers rarely change, but not for ever: a provider that adds the
+	// missing cover later should get its chance to fill the gap.
+	defaultIncompleteTTL = 30 * 24 * time.Hour
 	// Breaker settings: skip a provider for a minute after 5 failures in a row.
 	defaultBreakerThreshold = 5
 	defaultBreakerCooldown  = time.Minute
@@ -91,11 +96,12 @@ type Service struct {
 	log       *slog.Logger
 	flight    singleflight.Group
 
-	softDeadline time.Duration
-	fillWait     time.Duration
-	hardDeadline time.Duration
-	missTTL      time.Duration
-	partialTTL   time.Duration
+	softDeadline  time.Duration
+	fillWait      time.Duration
+	hardDeadline  time.Duration
+	missTTL       time.Duration
+	partialTTL    time.Duration
+	incompleteTTL time.Duration
 }
 
 // NewService builds a Service. providers are in priority order, highest
@@ -106,15 +112,16 @@ func NewService(cache Cache, providers []Provider, log *slog.Logger) *Service {
 		breakers[i] = newBreaker(defaultBreakerThreshold, defaultBreakerCooldown)
 	}
 	return &Service{
-		cache:        cache,
-		providers:    providers,
-		breakers:     breakers,
-		log:          log,
-		softDeadline: defaultSoftDeadline,
-		fillWait:     defaultFillWait,
-		hardDeadline: defaultHardDeadline,
-		missTTL:      defaultMissTTL,
-		partialTTL:   defaultPartialTTL,
+		cache:         cache,
+		providers:     providers,
+		breakers:      breakers,
+		log:           log,
+		softDeadline:  defaultSoftDeadline,
+		fillWait:      defaultFillWait,
+		hardDeadline:  defaultHardDeadline,
+		missTTL:       defaultMissTTL,
+		partialTTL:    defaultPartialTTL,
+		incompleteTTL: defaultIncompleteTTL,
 	}
 }
 
@@ -385,12 +392,17 @@ var bookFields = []bookField{
 }
 
 // finish caches and returns the merged answer. A complete answer (certain
-// winner, nobody cut off who could have filled a gap) is cached for good;
-// anything else for partialTTL, so it gets another chance later.
+// winner, nobody cut off who could have filled a gap) with every field set
+// is cached for good; one that still lacks fields for incompleteTTL, so a
+// provider that adds them later gets a chance; anything else for
+// partialTTL, so it gets another go soon.
 func (s *Service) finish(ctx context.Context, isbn string, b *book.Book, complete bool, start time.Time) (*book.Book, error) {
 	ttl := time.Duration(0)
-	if !complete {
+	switch {
+	case !complete:
 		ttl = s.partialTTL
+	case missingFields(b) > 0:
+		ttl = s.incompleteTTL
 	}
 	s.log.Info("lookup: resolved", "source", b.Source, "isbn", isbn, "title", b.Title,
 		"complete", complete, "missing_fields", missingFields(b), "sources", b.Sources,
