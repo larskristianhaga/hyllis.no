@@ -8,6 +8,14 @@ Dette er en instruksjonsfil for AI-agenter som jobber i dette repoet. Les den f�
 
 Unntakene er fortsatt som før: pull requests opprettes kun når bruker ber om det, og force-push, omskriving av historikk eller andre destruktive git-operasjoner (f.eks. `git rm --cached .env`, se sikkerhetsnotatet under Lokal utvikling) krever eksplisitt godkjenning.
 
+**Sjekk alltid at deployen gikk gjennom.** Alt som havner på `main` deployes automatisk av `.github/workflows/fly-deploy.yml` (oppslags-API-et først, så web-appen). Etter hver push til `main` – og før du avslutter en session der noe er landet på `main`, inkludert via merget pull request – skal du vente på deploy-kjøringen og fortelle bruker hvordan det gikk:
+
+- Finn kjøringen for commit-en: `gh api -X GET 'repos/larskristianhaga/hyllis.no/actions/workflows/fly-deploy.yml/runs?per_page=5'` (match på `head_sha`).
+- Vent til `status: completed`. Poll rolig (~30 s mellom hver sjekk, kjøringen tar typisk 3–6 min, `timeout-minutes: 10`).
+- **Grønt:** si det kort, med hvilken commit som er ute.
+- **Rødt eller kansellert:** si det eksplisitt – aldri la en feilet deploy passere i stillhet. Hent loggen for det feilende steget (`gh api repos/.../actions/runs/<run_id>/jobs`, så `.../jobs/<job_id>/logs`), si om det var API-et eller web-appen som feilet, og hva feilen var. Rull ikke tilbake og re-deploy ikke uten at bruker ber om det.
+- Pusher du kun til utviklingsgrenen (ingenting på `main`), er det ingen deploy å sjekke – si det hvis det er relevant.
+
 ## Hva prosjektet er
 
 En app for å holde oversikt over fysiske bøker man eier hjemme. Brukeren skanner ISBN-strekkoden med kameraet, appen slår opp bokmetadata automatisk, og boka legges i brukerens personlige bibliotek.
