@@ -81,7 +81,7 @@ const (
 	// lacks fields (no provider had a cover, say) is cached. Long, since
 	// providers rarely change, but not for ever: a provider that adds the
 	// missing cover later should get its chance to fill the gap.
-	defaultIncompleteTTL = 30 * 24 * time.Hour
+	defaultIncompleteTTL = 90 * 24 * time.Hour
 	// Breaker settings: skip a provider for a minute after 5 failures in a row.
 	defaultBreakerThreshold = 5
 	defaultBreakerCooldown  = time.Minute
