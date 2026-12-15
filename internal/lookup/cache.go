@@ -11,12 +11,14 @@ import (
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 )
 
-// cacheKeyPrefix namespaces every ISBN cache entry, per the project's
-// convention of keying resolved metadata as "isbn:<isbn13>". Remembered
-// misses live under "isbn:miss:<isbn13>".
+// cacheKeyPrefix namespaces every ISBN cache entry as "isbn:v2:<isbn13>";
+// remembered misses live under "isbn:v2:miss:<isbn13>". The version is
+// bumped whenever what a cached entry means changes: v2 entries are merged
+// from several providers and carry "sources", so the unmerged v1 entries
+// ("isbn:<isbn13>") are no longer read.
 const (
-	cacheKeyPrefix = "isbn:"
-	missKeyPrefix  = "isbn:miss:"
+	cacheKeyPrefix = "isbn:v2:"
+	missKeyPrefix  = "isbn:v2:miss:"
 )
 
 func cacheKey(isbn string) string { return cacheKeyPrefix + isbn }

@@ -15,6 +15,7 @@ import (
 func fastService(cache Cache, providers ...Provider) *Service {
 	s := NewService(cache, providers, testLogger())
 	s.softDeadline = 100 * time.Millisecond
+	s.fillWait = 50 * time.Millisecond
 	s.hardDeadline = 2 * time.Second
 	return s
 }
@@ -298,5 +299,111 @@ func TestBreaker_IgnoredProbeFreesSlot(t *testing.T) {
 	b.record(outcomeIgnored)
 	if !b.allow() {
 		t.Fatal("probe slot not freed after an ignored outcome")
+	}
+}
+
+func hitBook(name string, b book.Book, delay time.Duration) fakeProvider {
+	return fakeProvider{name: name, lookup: func(ctx context.Context, isbn string) (*book.Book, error) {
+		select {
+		case <-time.After(delay):
+			cp := b
+			cp.ISBN = isbn
+			return &cp, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}
+}
+
+func fullBook(title string) book.Book {
+	return book.Book{Title: title, Author: "A", Publisher: "P", Year: 2020, CoverURL: "https://c", Language: "nob", Pages: 100}
+}
+
+func TestResolve_MergesFieldsFromLowerPriority(t *testing.T) {
+	var ttl time.Duration = -1
+	cache := fakeCache{set: func(_ context.Context, _ string, _ *book.Book, d time.Duration) error {
+		ttl = d
+		return nil
+	}}
+	svc := fastService(cache,
+		hitBook("nb", book.Book{Title: "Dragsug", Author: "Larssen, Vetle Lid", Year: 2026}, 0),
+		miss("open_library"),
+		hitBook("norli", book.Book{Title: "Dragsug (pocket)", Author: "Vetle Lid Larssen", Publisher: "Cappelen Damm", CoverURL: "https://norli/c.jpg", Pages: 300}, 20*time.Millisecond),
+		hitBook("ark", book.Book{Title: "Dragsug", Language: "Bokmål", Pages: 999}, 30*time.Millisecond),
+	)
+
+	b, err := svc.Resolve(context.Background(), "123")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	want := book.Book{ISBN: "123", Title: "Dragsug", Author: "Larssen, Vetle Lid", Year: 2026,
+		Publisher: "Cappelen Damm", CoverURL: "https://norli/c.jpg", Pages: 300, Language: "Bokmål", Source: "nb"}
+	if b.Title != want.Title || b.Author != want.Author || b.Year != want.Year || b.Publisher != want.Publisher ||
+		b.CoverURL != want.CoverURL || b.Pages != want.Pages || b.Language != want.Language || b.Source != want.Source {
+		t.Fatalf("merged = %+v\nwant     %+v", *b, want)
+	}
+	wantSources := map[string]string{"title": "nb", "author": "nb", "year": "nb",
+		"publisher": "norli", "cover_url": "norli", "pages": "norli", "language": "ark"}
+	if len(b.Sources) != len(wantSources) {
+		t.Fatalf("sources = %v, want %v", b.Sources, wantSources)
+	}
+	for k, v := range wantSources {
+		if b.Sources[k] != v {
+			t.Fatalf("sources[%s] = %q, want %q (all: %v)", k, b.Sources[k], v, b.Sources)
+		}
+	}
+	if ttl != 0 {
+		t.Fatalf("cached with ttl %v, want 0: every provider answered", ttl)
+	}
+}
+
+func TestResolve_CompleteWinnerDoesNotWaitToFill(t *testing.T) {
+	svc := fastService(fakeCache{}, hitBook("google_books", fullBook("Full"), 0), hang("slow"))
+	svc.softDeadline, svc.fillWait = time.Hour, time.Hour
+
+	start := time.Now()
+	b, err := svc.Resolve(context.Background(), "123")
+	if err != nil || b.Title != "Full" {
+		t.Fatalf("Resolve = %+v, %v", b, err)
+	}
+	if el := time.Since(start); el > 500*time.Millisecond {
+		t.Fatalf("Resolve waited %v although the winner had every field", el)
+	}
+}
+
+func TestResolve_FillWaitIsBoundedAndCachesPartially(t *testing.T) {
+	var ttl time.Duration = -1
+	cache := fakeCache{set: func(_ context.Context, _ string, _ *book.Book, d time.Duration) error {
+		ttl = d
+		return nil
+	}}
+	svc := fastService(cache, hit("google_books", "Uten omslag", 0), hang("slow"))
+	svc.softDeadline = time.Hour
+
+	start := time.Now()
+	b, err := svc.Resolve(context.Background(), "123")
+	if err != nil || b.Source != "google_books" {
+		t.Fatalf("Resolve = %+v, %v", b, err)
+	}
+	if el := time.Since(start); el < svc.fillWait || el > time.Second {
+		t.Fatalf("Resolve took %v, want about fillWait (%v)", el, svc.fillWait)
+	}
+	if ttl != svc.partialTTL {
+		t.Fatalf("cached with ttl %v, want partial %v: a provider that might fill gaps was cut off", ttl, svc.partialTTL)
+	}
+}
+
+func TestResolve_WinnerWithGapsAndFailedOthersIsComplete(t *testing.T) {
+	var ttl time.Duration = -1
+	cache := fakeCache{set: func(_ context.Context, _ string, _ *book.Book, d time.Duration) error {
+		ttl = d
+		return nil
+	}}
+	svc := fastService(cache, hit("google_books", "Uten omslag", 0), failing("down", nil), miss("nb"))
+	if _, err := svc.Resolve(context.Background(), "123"); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if ttl != 0 {
+		t.Fatalf("cached with ttl %v, want 0: nobody was cut off", ttl)
 	}
 }

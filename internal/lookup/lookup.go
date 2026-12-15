@@ -65,6 +65,10 @@ const (
 	// lower-priority hit. Providers' own HTTP timeouts are 5s; nobody should
 	// wait that long for a scan.
 	defaultSoftDeadline = 2 * time.Second
+	// defaultFillWait is how long Resolve keeps waiting, once the winner is
+	// certain, for lower-priority providers that could fill the winner's
+	// empty fields (cover, publisher, pages, ...).
+	defaultFillWait = 500 * time.Millisecond
 	// defaultHardDeadline bounds a whole provider round, whatever happens.
 	defaultHardDeadline = 6 * time.Second
 	// defaultMissTTL is how long "no provider knows this ISBN" is cached.
@@ -88,6 +92,7 @@ type Service struct {
 	flight    singleflight.Group
 
 	softDeadline time.Duration
+	fillWait     time.Duration
 	hardDeadline time.Duration
 	missTTL      time.Duration
 	partialTTL   time.Duration
@@ -106,6 +111,7 @@ func NewService(cache Cache, providers []Provider, log *slog.Logger) *Service {
 		breakers:     breakers,
 		log:          log,
 		softDeadline: defaultSoftDeadline,
+		fillWait:     defaultFillWait,
 		hardDeadline: defaultHardDeadline,
 		missTTL:      defaultMissTTL,
 		partialTTL:   defaultPartialTTL,
@@ -194,18 +200,35 @@ func (s *Service) resolveProviders(parent context.Context, isbn string) (*book.B
 	softC := soft.C
 	pastSoft := false
 
+	var fillTimer *time.Timer
+	var fillC <-chan time.Time
+	fillDone := false
+	defer func() {
+		if fillTimer != nil {
+			fillTimer.Stop()
+		}
+	}()
+
 	for {
-		// Is the winner already certain?
-		if i, ok := certainWinner(states); ok {
-			if i < 0 {
+		if w, ok := certainWinner(states); ok {
+			if w < 0 {
 				break // everyone answered, nobody hit
 			}
-			return s.finish(ctx, isbn, books[i], true, start)
-		}
-		if pastSoft {
-			if i := bestHit(states); i >= 0 {
-				return s.finish(ctx, isbn, books[i], false, start)
+			// The winner is settled; lower-priority answers can only fill
+			// its empty fields. Wait a little for them, not for ever.
+			merged := mergeHits(states, books)
+			missing := missingFields(merged)
+			if pending == 0 || missing == 0 || fillDone {
+				// Cut short = providers we stop waiting for might have filled a gap.
+				cutShort := pending > 0 && missing > 0
+				return s.finish(ctx, isbn, merged, !cutShort, start)
 			}
+			if fillTimer == nil {
+				fillTimer = time.NewTimer(s.fillWait)
+				fillC = fillTimer.C
+			}
+		} else if pastSoft && bestHit(states) >= 0 {
+			return s.finish(ctx, isbn, mergeHits(states, books), false, start)
 		}
 		if pending == 0 {
 			break
@@ -223,6 +246,8 @@ func (s *Service) resolveProviders(parent context.Context, isbn string) (*book.B
 			}
 		case <-softC:
 			softC, pastSoft = nil, true
+		case <-fillC:
+			fillC, fillDone = nil, true
 		}
 	}
 
@@ -297,16 +322,79 @@ func bestHit(states []providerState) int {
 	return -1
 }
 
-// finish caches and returns a hit. A certain winner is cached for good; a
-// hit picked past the soft deadline, while a higher-priority provider was
-// still out, is cached for partialTTL so it gets another chance later.
-func (s *Service) finish(ctx context.Context, isbn string, b *book.Book, certain bool, start time.Time) (*book.Book, error) {
+// mergeHits builds the answer from every hit so far, in priority order: the
+// highest-priority hit decides each field it has (and Source), and each
+// field it lacks is taken from the first lower-priority hit that has it.
+// Sources records which provider every non-empty field came from. It
+// returns nil when there is no hit.
+func mergeHits(states []providerState, books []*book.Book) *book.Book {
+	var out *book.Book
+	for i, st := range states {
+		if st != stateHit {
+			continue
+		}
+		src := books[i]
+		if out == nil {
+			cp := *src
+			cp.Sources = map[string]string{}
+			out = &cp
+			for _, f := range bookFields {
+				if !f.empty(out) {
+					out.Sources[f.name] = src.Source
+				}
+			}
+			continue
+		}
+		for _, f := range bookFields {
+			if f.empty(out) && !f.empty(src) {
+				f.copy(out, src)
+				out.Sources[f.name] = src.Source
+			}
+		}
+	}
+	return out
+}
+
+// missingFields counts the fields of b that are still empty.
+func missingFields(b *book.Book) int {
+	n := 0
+	for _, f := range bookFields {
+		if f.empty(b) {
+			n++
+		}
+	}
+	return n
+}
+
+// bookField is one mergeable metadata field. name is its JSON name, used as
+// the key in Book.Sources.
+type bookField struct {
+	name  string
+	empty func(*book.Book) bool
+	copy  func(dst, src *book.Book)
+}
+
+var bookFields = []bookField{
+	{"title", func(b *book.Book) bool { return b.Title == "" }, func(d, s *book.Book) { d.Title = s.Title }},
+	{"author", func(b *book.Book) bool { return b.Author == "" }, func(d, s *book.Book) { d.Author = s.Author }},
+	{"publisher", func(b *book.Book) bool { return b.Publisher == "" }, func(d, s *book.Book) { d.Publisher = s.Publisher }},
+	{"year", func(b *book.Book) bool { return b.Year == 0 }, func(d, s *book.Book) { d.Year = s.Year }},
+	{"cover_url", func(b *book.Book) bool { return b.CoverURL == "" }, func(d, s *book.Book) { d.CoverURL = s.CoverURL }},
+	{"language", func(b *book.Book) bool { return b.Language == "" }, func(d, s *book.Book) { d.Language = s.Language }},
+	{"pages", func(b *book.Book) bool { return b.Pages == 0 }, func(d, s *book.Book) { d.Pages = s.Pages }},
+}
+
+// finish caches and returns the merged answer. A complete answer (certain
+// winner, nobody cut off who could have filled a gap) is cached for good;
+// anything else for partialTTL, so it gets another chance later.
+func (s *Service) finish(ctx context.Context, isbn string, b *book.Book, complete bool, start time.Time) (*book.Book, error) {
 	ttl := time.Duration(0)
-	if !certain {
+	if !complete {
 		ttl = s.partialTTL
 	}
 	s.log.Info("lookup: resolved", "source", b.Source, "isbn", isbn, "title", b.Title,
-		"certain", certain, "elapsed_ms", time.Since(start).Milliseconds())
+		"complete", complete, "missing_fields", missingFields(b), "sources", b.Sources,
+		"elapsed_ms", time.Since(start).Milliseconds())
 	if err := s.cache.Set(ctx, isbn, b, ttl); err != nil {
 		s.log.Warn("lookup: cache set failed", "isbn", isbn, "error", err)
 	}
