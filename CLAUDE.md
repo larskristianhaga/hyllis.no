@@ -2,6 +2,12 @@
 
 Dette er en instruksjonsfil for AI-agenter som jobber i dette repoet. Les den før du gjør endringer.
 
+## Arbeidsflyt
+
+**Commit og push alltid, uten å spørre.** Når en endring er ferdig og testene er grønne: commit den og push den til utviklingsgrenen med én gang. Ikke stopp for å spørre om lov, ikke la arbeid ligge ucommittet, og ikke bare foreslå at det pushes – gjør det. Dette gjelder til bruker sier noe annet i den aktuelle samtalen.
+
+Unntakene er fortsatt som før: pull requests opprettes kun når bruker ber om det, og force-push, omskriving av historikk eller andre destruktive git-operasjoner (f.eks. `git rm --cached .env`, se sikkerhetsnotatet under Lokal utvikling) krever eksplisitt godkjenning.
+
 ## Hva prosjektet er
 
 En app for å holde oversikt over fysiske bøker man eier hjemme. Brukeren skanner ISBN-strekkoden med kameraet, appen slår opp bokmetadata automatisk, og boka legges i brukerens personlige bibliotek.
