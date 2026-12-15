@@ -1,0 +1,100 @@
+{{define "shelves-board"}}
+{{if .Error}}<div class="error-message" role="alert"><p>{{.Error}}</p></div>{{end}}
+
+<form class="shelf-new" hx-post="/shelves" hx-target="#shelves-board" hx-swap="innerHTML">
+  <label for="shelf-new-name">Ny hylle</label>
+  <input id="shelf-new-name" name="name" maxlength="60" required placeholder="F.eks. Stua, hylle 2" autocomplete="off">
+  <button type="submit" class="btn btn-primary">Lag hylle</button>
+</form>
+
+{{range .Shelves}}
+{{$shelf := .}}
+<article class="shelf">
+  <header class="shelf__header">
+    <form class="shelf__rename" hx-patch="/shelves/{{.ID}}" hx-target="#shelves-board" hx-swap="innerHTML">
+      <label class="visually-hidden" for="shelf-name-{{.ID}}">Navn på hylla</label>
+      <input id="shelf-name-{{.ID}}" name="name" value="{{.Name}}" maxlength="60" required>
+      <button type="submit" class="link-button">Lagre navn</button>
+    </form>
+    <p class="shelf__meta">
+      {{.Count}} {{if eq .Count 1}}bok{{else}}bøker{{end}}{{if .Count}} · {{.SpineSumMM}} mm rygg{{end}}
+    </p>
+    <button
+      type="button"
+      class="link-button shelf__delete"
+      hx-delete="/shelves/{{.ID}}"
+      hx-target="#shelves-board"
+      hx-swap="innerHTML"
+      hx-confirm="Slette hylla «{{.Name}}»? Bøkene blir liggende i biblioteket.">Slett hylla</button>
+  </header>
+
+  {{if .Spines}}
+  <svg class="shelf__drawing" viewBox="0 0 {{.Width}} {{.Height}}" preserveAspectRatio="xMidYMax meet"
+       role="img" aria-label="Tegning av «{{.Name}}» sett forfra, med {{.Count}} bøker ved siden av hverandre">
+    <rect class="shelf__floor" x="0" y="{{.FloorY}}" width="{{.Width}}" height="{{.FloorH}}"></rect>
+    {{range .Spines}}
+    <g class="spine">
+      <rect class="spine__board" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="1"></rect>
+      {{if .Label}}
+      <text class="spine__label" x="{{.LabelX}}" y="{{.LabelY}}" transform="rotate(90 {{.LabelX}} {{.LabelY}})">{{.Label}}</text>
+      {{end}}
+    </g>
+    {{end}}
+  </svg>
+
+  <ol class="shelf__books">
+    {{range .Spines}}
+    <li class="shelf-book">
+      <span class="shelf-book__title">{{.Title}}</span>
+      <span class="shelf-book__author">{{.Author}}</span>
+      <span class="shelf-book__actions">
+        <button type="button" class="btn btn-small btn-secondary"
+                hx-post="/shelves/{{$shelf.ID}}/books/{{.EntryID}}/move" hx-vals='{"dir":"left"}'
+                hx-target="#shelves-board" hx-swap="innerHTML"
+                {{if .First}}disabled{{end}} aria-label="Flytt «{{.Title}}» mot venstre">←</button>
+        <button type="button" class="btn btn-small btn-secondary"
+                hx-post="/shelves/{{$shelf.ID}}/books/{{.EntryID}}/move" hx-vals='{"dir":"right"}'
+                hx-target="#shelves-board" hx-swap="innerHTML"
+                {{if .Last}}disabled{{end}} aria-label="Flytt «{{.Title}}» mot høyre">→</button>
+        <button type="button" class="link-button"
+                hx-delete="/shelves/{{$shelf.ID}}/books/{{.EntryID}}"
+                hx-target="#shelves-board" hx-swap="innerHTML"
+                aria-label="Ta «{{.Title}}» ut av hylla">Ta ut</button>
+      </span>
+    </li>
+    {{end}}
+  </ol>
+  {{else}}
+  <p class="shelf__empty">Tom hylle. Sett den første boka i den nedenfor.</p>
+  {{end}}
+
+  {{if $.Unplaced}}
+  <form class="shelf__place" hx-post="/shelves/{{.ID}}/books" hx-target="#shelves-board" hx-swap="innerHTML">
+    <label for="shelf-place-{{.ID}}">Sett en bok i «{{.Name}}»</label>
+    <select id="shelf-place-{{.ID}}" name="entry_id" required>
+      <option value="">Velg bok …</option>
+      {{range $.Unplaced}}
+      <option value="{{.ID}}">{{.Title}} – {{.Author}}</option>
+      {{end}}
+    </select>
+    <button type="submit" class="btn btn-secondary">Sett i hylla</button>
+  </form>
+  {{end}}
+</article>
+{{else}}
+<p class="shelves__empty">Du har ingen hyller ennå. Lag den første ovenfor.</p>
+{{end}}
+
+<section class="shelves__unplaced">
+  <h2>Ikke satt i hylle{{if .Unplaced}} ({{len .Unplaced}}){{end}}</h2>
+  {{if .Unplaced}}
+  <ul class="shelves__unplaced-list">
+    {{range .Unplaced}}
+    <li><a href="/books/{{.ID}}">{{.Title}}</a> <span class="shelf-book__author">{{.Author}}</span></li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p>Alle bøkene dine står i en hylle.</p>
+  {{end}}
+</section>
+{{end}}

@@ -1075,6 +1075,143 @@ summary:focus-visible,
 }
 
 /* -------------------------------------------------------------------- */
+/* Shelves (/shelves)                                                    */
+/* -------------------------------------------------------------------- */
+
+.shelves__intro,
+.shelves__note {
+  max-width: 60ch;
+  color: var(--color-muted);
+}
+.shelves__note {
+  font-size: 0.9rem;
+}
+
+/* These are <form>s, and the global form rule stacks them in a column;
+   they need to say so to lay their controls out in a row. */
+.shelf-new,
+.shelf__place {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--spacing-1);
+  margin: var(--spacing-3) 0;
+}
+.shelf-new label,
+.shelf__place label {
+  flex-basis: 100%;
+  font-weight: 600;
+}
+.shelf-new input,
+.shelf__place select {
+  flex: 1 1 14rem;
+}
+
+.shelf {
+  margin: var(--spacing-3) 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: var(--spacing-2);
+  background: var(--color-surface);
+}
+.shelf__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-2);
+}
+.shelf__rename {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+.shelf__rename input {
+  width: auto;
+  flex: 1 1 12rem;
+}
+.shelf__rename input {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+.shelf__meta {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}
+.shelf__delete {
+  margin-left: auto;
+  color: var(--color-error-text);
+}
+.shelf__empty {
+  color: var(--color-muted);
+}
+
+/* The drawing is in millimetres (see webapp/shelves.go): the viewBox does
+   the scaling, so the books keep their real relative widths at any size. */
+.shelf__drawing {
+  display: block;
+  height: 14rem;
+  width: auto;
+  max-width: 100%;
+  margin: var(--spacing-2) 0;
+}
+.shelf__floor {
+  fill: #c9ad8d;
+}
+.spine__board {
+  /* One flat tone on purpose: the real spine colours come from the cover
+     images later, and inventing colours here would draw a shelf that
+     doesn't match the one in the room. */
+  fill: var(--color-secondary);
+  stroke: #cbbda6;
+  stroke-width: 0.8;
+}
+.spine__label {
+  font-size: 11px;
+  fill: var(--color-text);
+  opacity: 0.75;
+}
+
+.shelf__books {
+  list-style: none;
+  margin: var(--spacing-2) 0 0;
+  padding: 0;
+}
+.shelf-book {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: 0.35rem 0;
+  border-top: 1px solid var(--color-border);
+}
+.shelf-book__title {
+  font-weight: 600;
+}
+.shelf-book__author {
+  color: var(--color-muted);
+  font-size: 0.9rem;
+}
+.shelf-book__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  margin-left: auto;
+}
+
+.shelves__unplaced {
+  margin-top: var(--spacing-4);
+}
+.shelves__unplaced-list {
+  padding-left: 1.2rem;
+}
+.shelves__unplaced-list li {
+  margin-bottom: 0.25rem;
+}
+
+/* -------------------------------------------------------------------- */
 /* Reduced motion                                                       */
 /* -------------------------------------------------------------------- */
 

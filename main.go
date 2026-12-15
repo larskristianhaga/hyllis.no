@@ -197,10 +197,10 @@ func webServers(ctx context.Context, logger *slog.Logger, addr, apiURL string, r
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect to database: %w", err)
 	}
-	books, users, libraryRepo := newRepositories(pool)
+	books, users, libraryRepo, shelfRepo := newRepositories(pool)
 
 	log := logger.With("service", "web")
-	shelfSvc := shelf.NewService(books, libraryRepo, users, log)
+	shelfSvc := shelf.NewService(books, libraryRepo, shelfRepo, users, log)
 
 	srv := webapp.New(addr, render, shelfSvc, api.NewClient(apiURL), verifier, authClient, log)
 	return []*http.Server{srv}, closeDB, nil
@@ -238,13 +238,13 @@ func newDB(ctx context.Context, logger *slog.Logger) (*bun.DB, func(), error) {
 	return pool, closePool, nil
 }
 
-// newRepositories builds the book/user/library repositories from pool, or
-// their in-memory equivalents when pool is nil (see newDB).
-func newRepositories(pool *bun.DB) (book.Repository, user.Repository, library.Repository) {
+// newRepositories builds the book/user/library/shelf repositories from
+// pool, or their in-memory equivalents when pool is nil (see newDB).
+func newRepositories(pool *bun.DB) (book.Repository, user.Repository, library.Repository, library.ShelfRepository) {
 	if pool == nil {
-		return book.NewMemoryRepository(book.SeedBooks()), user.NewMemoryRepository(), library.NewMemoryRepository()
+		return book.NewMemoryRepository(book.SeedBooks()), user.NewMemoryRepository(), library.NewMemoryRepository(), library.NewMemoryShelfRepository()
 	}
-	return db.NewBookRepository(pool), db.NewUserRepository(pool), db.NewLibraryRepository(pool)
+	return db.NewBookRepository(pool), db.NewUserRepository(pool), db.NewLibraryRepository(pool), db.NewShelfRepository(pool)
 }
 
 // newISBNCache builds the ISBN lookup cache from REDIS_URL. If it's unset

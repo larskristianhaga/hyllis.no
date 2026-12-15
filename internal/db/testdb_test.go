@@ -4,8 +4,10 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
@@ -49,10 +51,21 @@ func runTests(m *testing.M) int {
 	return m.Run()
 }
 
-// startPostgres starts a fresh Postgres testcontainer and returns a
-// connected Bun handle plus a cleanup func that closes it and terminates
-// the container.
+// startPostgres returns a connected Bun handle to an empty Postgres
+// database, plus a cleanup func that releases it.
+//
+// It normally starts a fresh testcontainer. Where Docker isn't available —
+// a cloud dev container, or a laptop that just has postgres installed —
+// setting TEST_DATABASE_URL to a running server makes it create a
+// throwaway database there instead, and drop it again on cleanup. Each
+// call gets its own database either way, which is what lets
+// migrations_test.go tear every table down without disturbing the shared
+// handle the repository tests use.
 func startPostgres(ctx context.Context) (*bun.DB, func(), error) {
+	if dsn := os.Getenv("TEST_DATABASE_URL"); dsn != "" {
+		return startExternalPostgres(ctx, dsn)
+	}
+
 	container, err := tcpostgres.Run(ctx, "postgres:16-alpine",
 		tcpostgres.WithDatabase("hyllis_test"),
 		tcpostgres.WithUsername("postgres"),
@@ -81,6 +94,44 @@ func startPostgres(ctx context.Context) (*bun.DB, func(), error) {
 	cleanup := func() {
 		_ = Close(db)
 		_ = container.Terminate(ctx)
+	}
+	return db, cleanup, nil
+}
+
+// startExternalPostgres creates a uniquely named database on the server
+// dsn points at and connects to it. See startPostgres.
+func startExternalPostgres(ctx context.Context, dsn string) (*bun.DB, func(), error) {
+	admin, err := openBun(dsn)
+	if err != nil {
+		return nil, nil, fmt.Errorf("connect to TEST_DATABASE_URL: %w", err)
+	}
+	defer func() { _ = Close(admin) }()
+
+	name := fmt.Sprintf("hyllis_test_%d", time.Now().UnixNano())
+	// A database name can't be a bind parameter, and this one is built from
+	// a timestamp rather than any input.
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
+		return nil, nil, fmt.Errorf("create test database: %w", err)
+	}
+
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse TEST_DATABASE_URL: %w", err)
+	}
+	u.Path = "/" + name
+	db, err := openBun(u.String())
+	if err != nil {
+		return nil, nil, fmt.Errorf("connect to test database: %w", err)
+	}
+
+	cleanup := func() {
+		_ = Close(db)
+		dropper, err := openBun(dsn)
+		if err != nil {
+			return
+		}
+		defer func() { _ = Close(dropper) }()
+		_, _ = dropper.ExecContext(context.WithoutCancel(ctx), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
 	}
 	return db, cleanup, nil
 }

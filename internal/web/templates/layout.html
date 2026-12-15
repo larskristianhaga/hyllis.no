@@ -28,6 +28,7 @@
         {{if .Authenticated}}
         <a href="/scan"{{if isActive .Path "/scan"}} aria-current="page"{{end}}><span aria-hidden="true">📷</span> Skann</a>
         <a href="/library"{{if isActive .Path "/library" "/books"}} aria-current="page"{{end}}><span aria-hidden="true">📖</span> Bibliotek</a>
+        <a href="/shelves"{{if isActive .Path "/shelves"}} aria-current="page"{{end}}><span aria-hidden="true">🗄️</span> Hyller</a>
         <form method="post" action="/logout" class="site-nav__logout">
           <button type="submit" class="link-button"><span aria-hidden="true">🚪</span> Logg ut</button>
         </form>

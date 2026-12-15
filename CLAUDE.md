@@ -48,6 +48,9 @@ Relasjonell (Postgres), ikke dokument-DB – data skal filtreres/sorteres på ko
 - `users` – autentiserte brukere (styres av Supabase Auth)
 - `books` – delt bok-metadata (isbn, tittel, forfatter, forlag, år, omslags-URL, kilde). Én rad per ISBN, delt mellom alle brukere. `source`/kilde-kolonnen er begrenset til `google_books | open_library | nb | bibliotekenes | norli | ark | platekompaniet | boktyven | cappelen_damm | manual` via check constraint (migrasjon `000005`, utvidet med `bibliotekenes` i `000006`, `norli` i `000010`, `ark` i `000011`, `platekompaniet` i `000012`, `boktyven` i `000013` og `cappelen_damm` i `000014`)
 - `user_books` – kobling bruker↔bok: eierskap, lagt-til-dato, lesestatus (`unread|reading|read`, migrasjon `000008`), evt. notat/plassering (tabellen heter `library_entries`, migrasjon `000004`; redigeres fra bokdetaljsiden via `PATCH /books/{id}`)
+- `shelves` – brukerens fysiske bokhyller (migrasjon `000015`): navn, `position` (rekkefølge ovenfra og ned), unikt navn per bruker. `library_entries.shelf_id` + `sort_index` plasserer en bok på én hylle, venstre til høyre; `shelf_id` NULL = eid, men ikke satt i hylle. Å slette en hylle sletter aldri bøker (`ON DELETE SET NULL`)
+
+**En hylle har ingen mål.** Den er bare en ordnet liste: du fyller den til den ser full ut og lager en ny (bestemt av bruker 2026-12-15). Legg ikke inn bredde/høyde på `shelves` og spør ikke brukeren om centimeter – kapasiteten følger av bøkene som faktisk står der (`SpineSumMM`). `library_entries.location` er den gamle fritekst-plasseringen og lever uavhengig videre; å sette en bok i en hylle rører den aldri
 
 Aldri dupliser bok-metadata per bruker – slå opp/opprett i `books`, koble via `user_books`.
 
@@ -82,6 +85,7 @@ All bokhylle-logikk kjøres i prosess via `internal/shelf.Service` mot Postgres;
 - `GET /library` (alias `GET /books`), `GET /books/search` (htmx-partial) → `shelf.List` (`PerPage: -1` = alt, brukes av CSV-eksport)
 - `GET|PATCH|DELETE /books/{id}` – `id` er library entry-id, aldri `books.id`. Andres oppføringer gir 404. DELETE svarer 204 + `HX-Redirect: /library` ved htmx-kall, men med `?from=scan` ("Angre" i skanneloggen) svarer den med raden i fjernet-tilstand i stedet
 - `GET /library/export.csv`, `POST /library/import` – CSV-formatet håndteres i web-appen; import (maks 5000) bruker kun data fra fila, ingen oppslag
+- `GET /shelves` – hyllesiden: hver hylle tegnet som server-rendret SVG (én `rect` per bokrygg) pluss bøkene som ikke står i noen hylle. `POST /shelves`, `PATCH|DELETE /shelves/{id}`, `POST /shelves/{id}/books` (sett bok bakerst), `DELETE /shelves/{id}/books/{entryId}` (ta ut), `POST /shelves/{id}/books/{entryId}/move` (`dir=left|right`). Alle mutasjonene svarer med hele `shelves-board`-partialen, så siden aldri kommer ut av synk med databasen. Ren HTMX, ingen ny JS
 
 Autentisering skjer via Supabase Auth (se eget avsnitt) – ingen egne `/auth/*`-endepunkter i Go-backend.
 
@@ -94,6 +98,14 @@ Viktig prinsipp: lookup er den eneste operasjonen som snakker med eksterne tjene
 - Feltvelgeren i biblioteket ("Vis kun bøker med …") er **rent kosmetisk utvisning** – den påvirker aldri hva søket matcher på, bare hvilke felt som vises i resultatlisten. Søk og filter er to uavhengige ting; kobl dem ikke sammen igjen.
 - Resultater sorteres deterministisk (nyeste `created_at` først, ISBN som tiebreak) – viktig i minne-repoet siden Go's map-iterasjon ellers gir tilfeldig rekkefølge.
 
+## Hylledesign
+
+Målet er å kunne arrangere bøkene så hylla blir fin å se på – farge- og høydevariasjon, sjangerblokker – ikke bare å registrere hvor de står.
+
+- **Geometri** (`internal/book/dimensions.go`): `SpineMM()` er estimert fra sidetallet (≈0,055 mm per side + 3 mm perm, klemt til 8–70 mm) og er ærlig nok til at bredden stemmer omtrent. `HeightMM()` gir foreløpig samme høyde for alle bøker, med vilje: ingen kilde vi spør gir innbinding ennå, og oppdiktet høydevariasjon ville tegnet en hylle som ikke matcher den i rommet. ARKs produktsøk har feltet (`formats`: `Pocket`/`Heftet`/`Innbundet`) – det er der ekte høyder skal komme fra
+- **Farge:** ikke implementert. Planen er å trekke dominantfarger ut av omslagsbildene i `internal/lookup` (oppslags-API-et eier eksterne kall), cache dem i Redis med bumpet nøkkelversjon, og la web-appen kun få ferdige hex/HSL-verdier. ARK har også baksidebilde på ca. 60 % av bøkene (`images`-arrayet: `default-*` og `backcover-*`, ingen ryggbilder) – stemmer forside og bakside om fargen, er ryggen nesten sikkert den fargen
+- **Arrangering:** ikke implementert. Tanken er en avhengighetsfri `internal/arrange` med en scorefunksjon (fargeflyt, silhuett, straff for naboer som er både like i farge og like høye, sjangersamhold) framfor én fast sortering
+
 ## Frontend-regler
 
 - **HTMX + Go**: server-rendrer HTML-fragmenter fra Go, HTMX håndterer partial page updates. Ikke introduser React/Vue eller lignende SPA-rammeverk.
@@ -101,6 +113,7 @@ Viktig prinsipp: lookup er den eneste operasjonen som snakker med eksterne tjene
 - ISBN-strekkoden er standard EAN-13 – ikke bygg egen bok-spesifikk dekodingslogikk
 - Vis lasteindikator ved skann/legg-til (kan ta et par hundre ms ved cache-miss mot eksterne API-er) – bruk HTMX sin innebygde loading-indicator-støtte (`hx-indicator`)
 - Kamera krever HTTPS
+- Hylletegningen er server-rendret SVG i millimeter: `book.Book`s `HeightMM`/`SpineMM` er SVG-ens brukerenheter, så `viewBox` gjør all skaleringen og malen trenger ingen regning. Ingen klientside-tegning
 
 ## Miljøvariabler
 
@@ -113,6 +126,8 @@ Secrets i Fly.io, fordelt på de to appene – ingen av dem skal ha den andres:
 ### Lokal utvikling
 
 `main.go` kaller `godotenv.Load()` først i `main()` for å lese en lokal `.env`-fil – rent utviklingsverktøy, feiler stille (ignorert error) hvis filen ikke finnes, så Docker/Fly (som injiserer ekte env-vars) er upåvirket. Uten argument kjører `go run .` både API (127.0.0.1:8081) og web (8080) i samme prosess. Mangler `DATABASE_URL`/`REDIS_URL` lokalt (kombinert modus), faller hhv. web-appen tilbake til in-memory repoer og API-et til `lookup.NoopCache` i stedet for å feile ved oppstart.
+
+Repo-testene i `internal/db` kjører normalt mot en Postgres-testcontainer. Uten Docker (f.eks. en sky-session) kan `TEST_DATABASE_URL` peke på en kjørende Postgres i stedet – hvert `startPostgres`-kall lager da sin egen engangsdatabase der og dropper den etterpå.
 
 **⚠️ Sikkerhet:** `.env` skal aldri committes med ekte secrets. Sjekk `git status`/`git ls-files` før du rører denne filen – den har historisk vært git-tracked med ekte Redis- og Supabase-credentials i working tree. Hvis den er tracked: foreslå `git rm --cached .env` + commit, og flagg for bruker at eksponerte credentials bør roteres. Gjør ikke dette selv uten explisitt bekreftelse fra bruker – det er destruktivt/uigjenkallelig nok til å kreve godkjenning.
 

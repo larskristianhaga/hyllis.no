@@ -27,6 +27,7 @@ var pageNames = []string{
 	"home",
 	"scan",
 	"library",
+	"shelves",
 	"book_detail",
 	"login",
 	"register",
@@ -37,6 +38,7 @@ var pageNames = []string{
 var pageTitles = map[string]string{
 	"scan":     "Skann bok",
 	"library":  "Bibliotek",
+	"shelves":  "Bokhyller",
 	"login":    "Logg inn",
 	"register": "Registrer deg",
 }

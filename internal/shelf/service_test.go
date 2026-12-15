@@ -20,6 +20,7 @@ func newService() *shelf.Service {
 	return shelf.NewService(
 		book.NewMemoryRepository(nil),
 		library.NewMemoryRepository(),
+		library.NewMemoryShelfRepository(),
 		user.NewMemoryRepository(),
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)

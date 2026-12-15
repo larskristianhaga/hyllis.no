@@ -64,7 +64,7 @@ func newStack(t *testing.T) *handlers {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shelfSvc := shelf.NewService(book.NewMemoryRepository(nil), library.NewMemoryRepository(), user.NewMemoryRepository(), discard)
+	shelfSvc := shelf.NewService(book.NewMemoryRepository(nil), library.NewMemoryRepository(), library.NewMemoryShelfRepository(), user.NewMemoryRepository(), discard)
 	return newHandlers(render, shelfSvc, api.NewClient(srv.URL), nil, discard)
 }
 
