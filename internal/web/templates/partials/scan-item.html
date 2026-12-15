@@ -1,0 +1,76 @@
+{{define "scan-item"}}
+{{- /* One row of the /scan page's "Skannet nå" log. Swapped into the row's
+       <li class="scan-item"> (innerHTML), so every follow-up action in the
+       row targets "closest .scan-item". data-state/data-title feed the
+       camera overlay and counter in scanner.js. */ -}}
+<div class="scan-item__body scan-item--{{.State}}" data-state="{{.State}}" data-isbn="{{.ISBN}}"{{with .Book}} data-title="{{.Title}}"{{end}}>
+  {{if and .Book (ne .State "not_found")}}
+  <div class="scan-item__cover" aria-hidden="true">
+    {{if .Book.CoverURL}}<img src="{{https .Book.CoverURL}}" alt="" width="48" height="64" loading="lazy" decoding="async" referrerpolicy="no-referrer">{{else}}{{initial .Book.Title}}{{end}}
+  </div>
+  {{else}}
+  <div class="scan-item__cover scan-item__cover--empty" aria-hidden="true">{{if eq .State "error"}}!{{else}}?{{end}}</div>
+  {{end}}
+
+  <div class="scan-item__info">
+    {{if eq .State "added"}}
+    <p class="scan-item__badge">✓ Lagt til</p>
+    <p class="scan-item__title"><a href="/books/{{.Book.ID}}">{{.Book.Title}}</a></p>
+    <p class="scan-item__meta">{{.Book.Author}}</p>
+
+    {{else if eq .State "owned"}}
+    <p class="scan-item__badge">Hadde du fra før</p>
+    <p class="scan-item__title"><a href="/books/{{.Book.ID}}">{{.Book.Title}}</a></p>
+    <p class="scan-item__meta">{{.Book.Author}}</p>
+
+    {{else if eq .State "preview"}}
+    <p class="scan-item__badge">Funnet – ikke lagt til ennå</p>
+    <p class="scan-item__title">{{.Book.Title}}</p>
+    <p class="scan-item__meta">{{.Book.Author}}</p>
+
+    {{else if eq .State "removed"}}
+    <p class="scan-item__badge">Fjernet fra biblioteket</p>
+    <p class="scan-item__title">{{.Book.Title}}</p>
+    <p class="scan-item__meta">{{.Book.Author}}</p>
+
+    {{else if eq .State "not_found"}}
+    <p class="scan-item__badge">Fant ikke boka</p>
+    <p class="scan-item__meta">ISBN {{.ISBN}} – fyll inn selv:</p>
+    {{with .Message}}<p class="scan-item__error" role="alert">{{.}}</p>{{end}}
+    <form class="scan-item__form" hx-post="/books/manual" hx-target="closest .scan-item" hx-swap="innerHTML" hx-disabled-elt="find button">
+      <input type="hidden" name="isbn" value="{{.ISBN}}">
+      <input name="title" required autocomplete="off" placeholder="Tittel" aria-label="Tittel"{{with .Book}} value="{{.Title}}"{{end}}>
+      <input name="author" required autocomplete="off" placeholder="Forfatter" aria-label="Forfatter"{{with .Book}} value="{{.Author}}"{{end}}>
+      <input name="publisher" autocomplete="off" placeholder="Forlag (valgfritt)" aria-label="Forlag (valgfritt)"{{with .Book}} value="{{.Publisher}}"{{end}}>
+      <button type="submit" class="btn btn-primary btn-small">Legg til</button>
+    </form>
+
+    {{else}}
+    <p class="scan-item__badge">Noe gikk galt</p>
+    {{with .ISBN}}<p class="scan-item__meta">ISBN {{.}}</p>{{end}}
+    <p class="scan-item__error">{{.Message}}</p>
+    {{end}}
+  </div>
+
+  <div class="scan-item__actions">
+    {{if eq .State "added"}}
+    <button type="button" class="btn btn-secondary btn-small" hx-delete="/books/{{.Book.ID}}?from=scan" hx-target="closest .scan-item" hx-swap="innerHTML" hx-disabled-elt="this">Angre</button>
+    {{else if eq .State "preview"}}
+    <form hx-post="/books/confirm" hx-target="closest .scan-item" hx-swap="innerHTML" hx-disabled-elt="find button">
+      <input type="hidden" name="isbn" value="{{.Book.ISBN}}">
+      <input type="hidden" name="title" value="{{.Book.Title}}">
+      <input type="hidden" name="author" value="{{.Book.Author}}">
+      <input type="hidden" name="publisher" value="{{.Book.Publisher}}">
+      <input type="hidden" name="year" value="{{.Book.Year}}">
+      <input type="hidden" name="cover_url" value="{{.Book.CoverURL}}">
+      <input type="hidden" name="language" value="{{.Book.Language}}">
+      <input type="hidden" name="pages" value="{{.Book.Pages}}">
+      <input type="hidden" name="source" value="{{.Book.Source}}">
+      <button type="submit" class="btn btn-primary btn-small">Legg til</button>
+    </form>
+    {{else if and (eq .State "error") .ISBN}}
+    <button type="button" class="btn btn-secondary btn-small" data-scan-retry="{{.ISBN}}">Prøv igjen</button>
+    {{end}}
+  </div>
+</div>
+{{end}}

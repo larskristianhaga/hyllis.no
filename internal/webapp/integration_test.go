@@ -225,3 +225,42 @@ func TestScanPageWarmsLookupAPI(t *testing.T) {
 		t.Fatal("opening the scan page should wake the lookup API")
 	}
 }
+
+// TestScanLogFlow covers the /scan page's log rows: auto-add saves at once,
+// a rescan says the book is owned, "Angre" removes it in place (no
+// redirect), and an incomplete manual form keeps what was typed.
+func TestScanLogFlow(t *testing.T) {
+	h := newStack(t)
+
+	rec := call(h.scanSubmit, "POST", "/books/scan", url.Values{"isbn": {"9788202000001"}, "auto": {"true"}}, "")
+	if body := rec.Body.String(); !strings.Contains(body, `data-state="added"`) || !strings.Contains(body, "?from=scan") {
+		t.Fatalf("auto scan should add the book with an undo button: %s", body)
+	}
+
+	rec = call(h.scanSubmit, "POST", "/books/scan", url.Values{"isbn": {"9788202000001"}, "auto": {"true"}}, "")
+	if !strings.Contains(rec.Body.String(), `data-state="owned"`) {
+		t.Fatalf("rescan should say owned: %s", rec.Body.String())
+	}
+
+	it, err := h.shelf.GetByISBN(context.Background(), "u1", "9788202000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = call(h.bookDelete, "DELETE", "/books/"+it.ID+"?from=scan", nil, it.ID)
+	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "" || !strings.Contains(rec.Body.String(), `data-state="removed"`) {
+		t.Fatalf("undo from scan: %d %v %s", rec.Code, rec.Header(), rec.Body.String())
+	}
+	if _, err := h.shelf.GetByISBN(context.Background(), "u1", "9788202000001"); err == nil {
+		t.Fatal("undo should delete the entry")
+	}
+
+	rec = call(h.manualSubmit, "POST", "/books/manual", url.Values{"isbn": {"9780000000000"}, "title": {"Halv"}}, "")
+	if body := rec.Body.String(); !strings.Contains(body, `data-state="not_found"`) || !strings.Contains(body, `value="Halv"`) {
+		t.Fatalf("incomplete manual form should keep input: %s", body)
+	}
+
+	rec = call(h.scanSubmit, "POST", "/books/scan", url.Values{"isbn": {"123"}}, "")
+	if !strings.Contains(rec.Body.String(), `data-state="error"`) {
+		t.Fatalf("invalid isbn should render an error row: %s", rec.Body.String())
+	}
+}

@@ -510,20 +510,32 @@ summary:focus-visible,
 /* Scanner / camera viewport                                            */
 /* -------------------------------------------------------------------- */
 
-.camera-viewport {
-  position: relative;
-  width: 100%;
+.scan {
   max-width: 480px;
-  margin: 0 auto var(--spacing-2);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--spacing-2);
+  margin: 0 auto;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.scan-camera {
+  position: relative;
+  margin-bottom: var(--spacing-2);
 }
 
 #reader {
   width: 100%;
   aspect-ratio: 4 / 3;
+  max-height: 42vh;
   overflow: hidden;
   border-radius: var(--radius);
   background: #000;
@@ -535,35 +547,351 @@ summary:focus-visible,
   object-fit: cover;
 }
 
-.scan-options {
-  max-width: 480px;
-  margin: 0 auto var(--spacing-2);
+#reader.scan-camera__error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-2);
+  background: var(--color-secondary);
+  color: var(--color-text);
+  aspect-ratio: auto;
+  text-align: center;
+}
+
+#reader.scan-camera__error p {
+  margin: 0;
+}
+
+.scan-camera__torch {
+  position: absolute;
+  top: var(--spacing-1);
+  right: var(--spacing-1);
+  width: 2.75rem;
+  height: 2.75rem;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  font-size: 1.25rem;
+  cursor: pointer;
+}
+
+.scan-camera__torch[aria-pressed="true"] {
+  background: rgba(255, 220, 120, 0.9);
+}
+
+/* Short-lived overlay on the camera that says what was just scanned,
+   without moving anything else on the page. */
+.scan-flash {
+  position: absolute;
+  left: var(--spacing-1);
+  right: var(--spacing-1);
+  bottom: var(--spacing-1);
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  border-radius: var(--radius);
+  background: rgba(32, 26, 20, 0.85);
+  color: #fff;
+  font-weight: 600;
+  font-size: 0.95rem;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: scan-flash-in 0.15s ease-out;
+}
+
+.scan-flash--added {
+  background: rgba(30, 90, 40, 0.92);
+}
+
+.scan-flash--attention {
+  background: rgba(150, 90, 10, 0.92);
+}
+
+@keyframes scan-flash-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+}
+
+.scan-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 0 0 var(--spacing-1);
+  padding: 0.25rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.scan-mode__option {
+  position: relative;
+  margin: 0;
+  cursor: pointer;
+}
+
+.scan-mode__option input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.scan-mode__option span {
+  display: block;
+  padding: 0.55rem 0.5rem;
+  border-radius: calc(var(--radius) - 4px);
+  text-align: center;
   font-size: 0.9rem;
   color: var(--color-muted);
 }
 
-.scan-options label {
+.scan-mode__option input:checked + span {
+  background: var(--color-primary);
+  color: var(--color-primary-contrast);
+}
+
+.scan-mode__option input:focus-visible + span {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.scan-isbn {
+  flex-direction: row;
+  margin-bottom: var(--spacing-3);
+}
+
+.scan-isbn input {
+  flex: 1;
+  min-width: 0;
+}
+
+.scan-isbn .btn {
+  padding: 0.6rem 1rem;
+}
+
+.scan-log-header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
+  justify-content: space-between;
   gap: var(--spacing-1);
 }
 
-.manual-fallback {
-  max-width: 480px;
-  margin: var(--spacing-3) auto 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  padding: var(--spacing-2);
-  background: var(--color-surface);
+.scan-log-header h2 {
+  font-size: 1.1rem;
+  margin-bottom: var(--spacing-1);
 }
 
-.manual-fallback summary {
+.scan-log-header__count {
+  color: var(--color-muted);
+  font-weight: 400;
+  font-size: 0.95rem;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--color-primary);
+  text-decoration: underline;
   cursor: pointer;
-  font-weight: 600;
 }
 
-.manual-isbn-form {
-  margin-top: var(--spacing-2);
+.scan-log-empty {
+  color: var(--color-muted);
+  font-size: 0.95rem;
+}
+
+.scan-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+.scan-item {
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  animation: scan-item-in 0.2s ease-out;
+}
+
+.scan-item--highlight {
+  animation: scan-item-pulse 0.8s ease-out;
+}
+
+@keyframes scan-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.5rem);
+  }
+}
+
+@keyframes scan-item-pulse {
+  0% {
+    box-shadow: 0 0 0 3px var(--color-primary);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.scan-item__body {
+  display: grid;
+  grid-template-columns: 3rem 1fr auto;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.6rem 0.75rem;
+  border-left: 4px solid transparent;
+  border-radius: var(--radius);
+}
+
+.scan-item__cover {
+  width: 3rem;
+  height: 4rem;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--color-secondary);
+  color: var(--color-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 1.25rem;
+}
+
+.scan-item__cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.scan-item__info {
+  min-width: 0;
+}
+
+.scan-item__info p {
+  margin: 0;
+}
+
+.scan-item__badge {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-muted);
+}
+
+.scan-item__title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scan-item__title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.scan-item__meta {
+  font-size: 0.9rem;
+  color: var(--color-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scan-item__error {
+  font-size: 0.9rem;
+  color: var(--color-error-text);
+}
+
+.scan-item__actions form {
+  display: block;
+}
+
+.btn-small {
+  padding: 0.45rem 0.8rem;
+  font-size: 0.9rem;
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.scan-item--added {
+  border-left-color: var(--color-success-text);
+}
+
+.scan-item--added .scan-item__badge {
+  color: var(--color-success-text);
+}
+
+.scan-item--preview,
+.scan-item--not_found {
+  border-left-color: #b4740f;
+}
+
+.scan-item--preview .scan-item__badge,
+.scan-item--not_found .scan-item__badge {
+  color: #8a5a0b;
+}
+
+.scan-item--error {
+  border-left-color: var(--color-error-text);
+}
+
+.scan-item--error .scan-item__meta {
+  white-space: normal;
+}
+
+.scan-item--error .scan-item__badge {
+  color: var(--color-error-text);
+}
+
+.scan-item--removed .scan-item__title {
+  text-decoration: line-through;
+  color: var(--color-muted);
+}
+
+.scan-item--pending .scan-item__cover {
+  animation: scan-pending 1s ease-in-out infinite alternate;
+}
+
+@keyframes scan-pending {
+  to {
+    opacity: 0.4;
+  }
+}
+
+/* The not-found form needs the full row width. */
+.scan-item--not_found {
+  grid-template-columns: 3rem 1fr;
+  align-items: start;
+}
+
+.scan-item--not_found .scan-item__actions {
+  display: none;
+}
+
+.scan-item__form {
+  margin-top: var(--spacing-1);
+}
+
+.scan-item__form input {
+  padding: 0.5rem 0.65rem;
+}
+
+.scan-item__form .btn {
+  align-self: flex-start;
 }
 
 /* -------------------------------------------------------------------- */
@@ -588,18 +916,6 @@ summary:focus-visible,
 
 .scan-result--success .book-detail__cover {
   background: var(--color-surface);
-}
-
-.scan-result--not-found {
-  background: var(--color-secondary);
-  color: var(--color-text);
-  border-radius: var(--radius);
-  padding: var(--spacing-2);
-  margin: var(--spacing-2) 0;
-}
-
-.scan-result--not-found .manual-isbn-form {
-  margin-top: var(--spacing-2);
 }
 
 /* -------------------------------------------------------------------- */
@@ -710,18 +1026,6 @@ summary:focus-visible,
   padding: var(--spacing-1) var(--spacing-2);
   margin: 0;
   font-weight: 600;
-}
-
-.scan-result--duplicate {
-  background: var(--color-secondary);
-  color: var(--color-text);
-  border-radius: var(--radius);
-  padding: var(--spacing-2);
-  margin: var(--spacing-2) 0;
-}
-
-.scan-result--duplicate p:last-child {
-  margin-bottom: 0;
 }
 
 /* -------------------------------------------------------------------- */

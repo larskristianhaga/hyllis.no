@@ -1,42 +1,45 @@
 {{define "page"}}
 <section class="scan">
-  <h1>Skann bok</h1>
-  <p>Rett kameraet mot strekkoden (EAN-13) på boken.</p>
+  <h1 class="visually-hidden">Skann bok</h1>
 
-  <div class="camera-viewport">
+  <div class="scan-camera">
     <div id="reader"></div>
-    <button id="torch-toggle" type="button" class="btn btn-secondary" hidden aria-pressed="false">
-      Lommelykt på
-    </button>
+    <p id="scan-flash" class="scan-flash" hidden></p>
+    <button id="torch-toggle" type="button" class="scan-camera__torch" hidden aria-pressed="false" aria-label="Lommelykt">🔦</button>
   </div>
 
-  <div class="scan-options">
-    <label>
-      <input type="checkbox" id="auto-add-toggle" name="auto" value="true" form="manual-isbn-form">
-      Legg til automatisk (hopp over bekreftelse — for å skanne mange bøker på rad)
+  <fieldset class="scan-mode">
+    <legend class="visually-hidden">Når en bok blir funnet</legend>
+    <label class="scan-mode__option">
+      <input type="radio" name="scan-mode" value="auto" checked>
+      <span>Legg til automatisk</span>
     </label>
+    <label class="scan-mode__option">
+      <input type="radio" name="scan-mode" value="confirm">
+      <span>Bekreft hver bok</span>
+    </label>
+  </fieldset>
+
+  <form id="isbn-form" class="scan-isbn" autocomplete="off">
+    <label for="isbn-input" class="visually-hidden">Skriv inn ISBN</label>
+    <input
+      id="isbn-input"
+      name="isbn"
+      inputmode="numeric"
+      pattern="[0-9]{13}"
+      maxlength="13"
+      placeholder="Eller skriv ISBN (13 siffer)"
+      required>
+    <button type="submit" class="btn btn-secondary">Slå opp</button>
+  </form>
+
+  <div class="scan-log-header">
+    <h2>Skannet nå <span id="scan-count" class="scan-log-header__count"></span></h2>
+    <button type="button" id="scan-clear" class="link-button" hidden>Tøm listen</button>
   </div>
-
-  <p id="scan-loading" class="htmx-indicator" role="status">Slår opp boken …</p>
-  <div id="scan-result" aria-live="polite"></div>
-
-  <details class="manual-fallback" open>
-    <summary>Manuell registrering</summary>
-    <form id="manual-isbn-form" class="manual-isbn-form" hx-post="/books/scan" hx-target="#scan-result" hx-swap="innerHTML" hx-indicator="#scan-loading">
-      <input type="hidden" name="source" value="manual">
-      <label for="isbn-input">ISBN (13 siffer)</label>
-      <input
-        id="isbn-input"
-        name="isbn"
-        inputmode="numeric"
-        pattern="[0-9]{13}"
-        maxlength="13"
-        placeholder="9780143127550"
-        required>
-      <button type="submit" class="btn btn-primary">Slå opp</button>
-    </form>
-  </details>
+  <p id="scan-empty" class="scan-log-empty">Rett kameraet mot strekkoden bak på boka. Bøkene du skanner dukker opp her – du kan fortsette å skanne mens de slås opp.</p>
+  <ol id="scan-log" class="scan-log" aria-live="polite"></ol>
 </section>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="/static/js/scanner.js"></script>
+<script src="{{asset "js/scanner.js"}}"></script>
 {{end}}

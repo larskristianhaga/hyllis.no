@@ -70,10 +70,11 @@ Aldri dupliser bok-metadata per bruker – slå opp/opprett i `books`, koble via
 
 All bokhylle-logikk kjøres i prosess via `internal/shelf.Service` mot Postgres; feil er typede sentinel-feil (`shelf.ErrNotFound`, `shelf.ErrInvalidStatus`, …) som web-appen mapper til norske meldinger.
 
+- Skannesiden (`/scan`) har en klientside-logg "Skannet nå": kameraet pauses aldri, hver ny kode får sin egen rad (`scan-item`-partialen) som fylles når oppslaget svarer, og alle skann-endepunktene under svarer med én slik rad. "Legg til automatisk" er standard (huskes i `localStorage`), loggen huskes i `sessionStorage`
 - `POST /books/scan` – ISBN fra kamera/manuelt felt → sjekker først om brukeren eier boka (`shelf.GetByISBN`), ellers `GET /v1/lookup` mot oppslags-API-et; preview, eller lagring ved "auto". Ved `not_found` rendres manuelt utfyllingsskjema
 - `POST /books/confirm`, `POST /books/manual` (`kilde: manual`) → `shelf.Add` (returnerer eksisterende oppføring ved duplikat)
 - `GET /library` (alias `GET /books`), `GET /books/search` (htmx-partial) → `shelf.List` (`PerPage: -1` = alt, brukes av CSV-eksport)
-- `GET|PATCH|DELETE /books/{id}` – `id` er library entry-id, aldri `books.id`. Andres oppføringer gir 404. DELETE svarer 204 + `HX-Redirect: /library` ved htmx-kall
+- `GET|PATCH|DELETE /books/{id}` – `id` er library entry-id, aldri `books.id`. Andres oppføringer gir 404. DELETE svarer 204 + `HX-Redirect: /library` ved htmx-kall, men med `?from=scan` ("Angre" i skanneloggen) svarer den med raden i fjernet-tilstand i stedet
 - `GET /library/export.csv`, `POST /library/import` – CSV-formatet håndteres i web-appen; import (maks 5000) bruker kun data fra fila, ingen oppslag
 
 Autentisering skjer via Supabase Auth (se eget avsnitt) – ingen egne `/auth/*`-endepunkter i Go-backend.

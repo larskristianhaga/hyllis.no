@@ -74,11 +74,26 @@ type searchResultsData struct {
 	NextURL string
 }
 
-type scanResultData struct {
-	Book *book.Book
-	// Duplicate is true when the user already had this book, so the
-	// template says so instead of claiming it was just added.
-	Duplicate bool
+// Scan item states: one per outcome of a scan, rendered by the scan-item
+// partial as one row of the /scan page's "Skannet nå" log.
+const (
+	scanAdded    = "added"     // saved to the library just now
+	scanOwned    = "owned"     // the user already had it
+	scanPreview  = "preview"   // found, waiting for "Legg til" (confirm mode)
+	scanNotFound = "not_found" // every source missed: inline manual form
+	scanError    = "error"     // invalid input or a failed lookup/save
+	scanRemoved  = "removed"   // added, then undone from the scan log
+)
+
+// scanItemData backs the scan-item partial. Every scan endpoint answers
+// with one, so each scan fills (and later updates) its own row in the log
+// instead of replacing a shared result area the next scan would wipe.
+type scanItemData struct {
+	State string
+	Book  *book.Book // nil for not_found/error
+	ISBN  string
+	// Message explains an error state.
+	Message string
 }
 
 // entryDetailsData backs the entry-details partial: the per-user fields
@@ -90,10 +105,6 @@ type entryDetailsData struct {
 	Location string
 	Saved    bool
 	Error    string
-}
-
-type scanPreviewData struct {
-	Book *book.Book
 }
 
 type bookDetailData struct {
@@ -118,10 +129,6 @@ type importResultData struct {
 
 type errorMessageData struct {
 	Message string
-}
-
-type manualEntryFormData struct {
-	ISBN string
 }
 
 func newHandlers(render *web.Renderer, shelfSvc *shelf.Service, lookupAPI LookupAPI, authClient *auth.Client, log *slog.Logger) *handlers {
@@ -388,18 +395,16 @@ func (h *handlers) syncUserProfile(r *http.Request, s auth.Session) {
 
 // --- HTMX partial endpoints -------------------------------------------
 
-// scanSubmit backs both the camera scanner (via htmx.ajax) and the manual
-// ISBN fallback form. It resolves the ISBN via the lookup API (cache →
-// external providers). By default it does NOT persist the result
-// — it renders a scan-preview fragment with an explicit "legg til i
-// biblioteket" button (see confirmSubmit). If the "auto" form value is
-// "true" (the /scan page's "Legg til automatisk" toggle), it saves
-// immediately instead and renders scan-result. Falls back to
-// manual-entry-form when nothing resolves the ISBN, or error-message on
-// invalid input.
+// scanSubmit backs both the camera scanner and the typed-ISBN field on the
+// /scan page (both via htmx.ajax from scanner.js). It resolves the ISBN via
+// the lookup API (cache → external providers) and answers with one
+// scan-item row. If the "auto" form value is "true" (the page's default
+// "Legg til automatisk" mode) the book is saved at once; otherwise the row
+// is a preview with a "Legg til" button (see confirmSubmit). When nothing
+// resolves the ISBN the row carries an inline manual form (manualSubmit).
 func (h *handlers) scanSubmit(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
-		h.render.Partial(w, "error-message", errorMessageData{Message: "Ugyldig forespørsel."})
+		h.scanError(w, "", "Ugyldig forespørsel.")
 		return
 	}
 
@@ -413,9 +418,7 @@ func (h *handlers) scanSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !book.ValidEAN13(isbn) {
-		h.render.Partial(w, "error-message", errorMessageData{
-			Message: "Ugyldig ISBN/EAN-13-kode. Koden må bestå av 13 siffer.",
-		})
+		h.scanError(w, isbn, "Ugyldig ISBN/EAN-13-kode. Koden må bestå av 13 siffer.")
 		return
 	}
 
@@ -423,20 +426,18 @@ func (h *handlers) scanSubmit(w http.ResponseWriter, r *http.Request) {
 	// a lookup (cache or external APIs) on a book we already have. Any
 	// error counts as "not owned" — the save path handles duplicates too.
 	if owned, err := h.shelf.GetByISBN(r.Context(), userID(r), isbn); err == nil {
-		h.render.Partial(w, "scan-result", scanResultData{Book: itemView(owned), Duplicate: true})
+		h.render.Partial(w, "scan-item", scanItemData{State: scanOwned, Book: itemView(owned), ISBN: isbn})
 		return
 	}
 
 	b, err := h.lookup.Lookup(r.Context(), isbn)
 	if api.IsCode(err, api.CodeNotFound) {
-		h.render.Partial(w, "manual-entry-form", manualEntryFormData{ISBN: isbn})
+		h.render.Partial(w, "scan-item", scanItemData{State: scanNotFound, ISBN: isbn})
 		return
 	}
 	if err != nil {
 		h.log.Error("scan: lookup failed", "isbn", isbn, "error", err)
-		h.render.Partial(w, "error-message", errorMessageData{
-			Message: "Noe gikk feil under oppslag av ISBN " + isbn + ". Prøv igjen.",
-		})
+		h.scanError(w, isbn, "Oppslaget feilet. Prøv igjen.")
 		return
 	}
 
@@ -445,16 +446,16 @@ func (h *handlers) scanSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.render.Partial(w, "scan-preview", scanPreviewData{Book: b})
+	h.render.Partial(w, "scan-item", scanItemData{State: scanPreview, Book: b, ISBN: isbn})
 }
 
-// confirmSubmit backs the "Legg til i biblioteket" button shown on the
-// scan-preview fragment. It re-reads the resolved book's fields from the
-// form (round-tripped as hidden inputs, since the book was never persisted
-// after scanSubmit's lookup) and only now adds it.
+// confirmSubmit backs the "Legg til" button on a preview row. It re-reads
+// the resolved book's fields from the form (round-tripped as hidden inputs,
+// since the book was never persisted after scanSubmit's lookup) and only
+// now adds it.
 func (h *handlers) confirmSubmit(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
-		h.render.Partial(w, "error-message", errorMessageData{Message: "Ugyldig forespørsel."})
+		h.scanError(w, "", "Ugyldig forespørsel.")
 		return
 	}
 
@@ -463,7 +464,7 @@ func (h *handlers) confirmSubmit(w http.ResponseWriter, r *http.Request) {
 	author := strings.TrimSpace(r.FormValue("author"))
 
 	if !book.ValidEAN13(isbn) || title == "" || author == "" {
-		h.render.Partial(w, "error-message", errorMessageData{Message: "Ugyldig bokdata. Prøv å skanne igjen."})
+		h.scanError(w, isbn, "Ugyldig bokdata. Prøv å skanne igjen.")
 		return
 	}
 
@@ -489,11 +490,13 @@ func (h *handlers) confirmSubmit(w http.ResponseWriter, r *http.Request) {
 	h.addAndRender(w, r, shelf.AddRequest{Book: b}, "Fant boken, men kunne ikke lagre den. Prøv igjen.")
 }
 
-// manualSubmit backs the manual-entry-form shown when every lookup source
-// missed. The book is persisted with kilde "manual".
+// manualSubmit backs the inline form on a not_found row, shown when every
+// lookup source missed. The book is persisted with kilde "manual". Missing
+// fields re-render the form (with what was typed) instead of an error row,
+// so nothing the user typed is lost.
 func (h *handlers) manualSubmit(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
-		h.render.Partial(w, "error-message", errorMessageData{Message: "Ugyldig forespørsel."})
+		h.scanError(w, "", "Ugyldig forespørsel.")
 		return
 	}
 
@@ -502,27 +505,42 @@ func (h *handlers) manualSubmit(w http.ResponseWriter, r *http.Request) {
 	author := strings.TrimSpace(r.FormValue("author"))
 	publisher := strings.TrimSpace(r.FormValue("publisher"))
 
-	if !book.ValidEAN13(isbn) || title == "" || author == "" {
-		h.render.Partial(w, "error-message", errorMessageData{
-			Message: "Utfyll ISBN, tittel og forfatter for å legge til boken manuelt.",
+	if !book.ValidEAN13(isbn) {
+		h.scanError(w, isbn, "Ugyldig ISBN/EAN-13-kode. Koden må bestå av 13 siffer.")
+		return
+	}
+	b := book.Book{ISBN: isbn, Title: title, Author: author, Publisher: publisher, Source: "manual"}
+	if title == "" || author == "" {
+		h.render.Partial(w, "scan-item", scanItemData{
+			State: scanNotFound, ISBN: isbn, Book: &b,
+			Message: "Fyll inn tittel og forfatter.",
 		})
 		return
 	}
 
-	b := book.Book{ISBN: isbn, Title: title, Author: author, Publisher: publisher, Source: "manual"}
 	h.addAndRender(w, r, shelf.AddRequest{Book: b}, "Kunne ikke lagre boken. Prøv igjen.")
 }
 
-// addAndRender adds req to the user's shelf and renders scan-result (or
-// failMsg).
+// addAndRender adds req to the user's shelf and renders the resulting
+// scan-item row (added, or owned when it was already there).
 func (h *handlers) addAndRender(w http.ResponseWriter, r *http.Request, req shelf.AddRequest, failMsg string) {
 	res, err := h.shelf.Add(r.Context(), userID(r), req)
 	if err != nil {
 		h.log.Error("add book failed", "isbn", req.Book.ISBN, "error", err)
-		h.render.Partial(w, "error-message", errorMessageData{Message: failMsg})
+		h.scanError(w, req.Book.ISBN, failMsg)
 		return
 	}
-	h.render.Partial(w, "scan-result", scanResultData{Book: itemView(&res.Item), Duplicate: res.Existed})
+	state := scanAdded
+	if res.Existed {
+		state = scanOwned
+	}
+	h.render.Partial(w, "scan-item", scanItemData{State: state, Book: itemView(&res.Item), ISBN: req.Book.ISBN})
+}
+
+// scanError renders an error row. It is still a 200, so htmx swaps it into
+// the scan log; the row offers to retry the ISBN.
+func (h *handlers) scanError(w http.ResponseWriter, isbn, msg string) {
+	h.render.Partial(w, "scan-item", scanItemData{State: scanError, ISBN: isbn, Message: msg})
 }
 
 // defaultSearchField is used when the "field" query param is missing or
@@ -618,6 +636,16 @@ func (h *handlers) searchData(r *http.Request, q libraryQuery) (searchResultsDat
 // caller, 500 otherwise. For htmx requests an HX-Redirect back to /library
 // is set so the client navigates away from the deleted book's page.
 func (h *handlers) bookDelete(w http.ResponseWriter, r *http.Request) {
+	// "Angre" on a scan log row: answer with the row's removed state instead
+	// of redirecting away from the scanner.
+	fromScan := r.URL.Query().Get("from") == "scan"
+	var removed *book.Book
+	if fromScan {
+		if it, err := h.shelf.Get(r.Context(), userID(r), r.PathValue("id")); err == nil {
+			removed = itemView(it)
+		}
+	}
+
 	if err := h.shelf.Delete(r.Context(), userID(r), r.PathValue("id")); err != nil {
 		if errors.Is(err, shelf.ErrNotFound) {
 			w.WriteHeader(http.StatusNotFound)
@@ -628,6 +656,10 @@ func (h *handlers) bookDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if fromScan && removed != nil {
+		h.render.Partial(w, "scan-item", scanItemData{State: scanRemoved, Book: removed, ISBN: removed.ISBN})
+		return
+	}
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("HX-Redirect", "/library")
 	}
