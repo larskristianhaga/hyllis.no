@@ -138,7 +138,13 @@ const (
 	MaxNotesLen    = 2000
 	MaxLocationLen = 200
 	MaxShelfName   = 60
+	MaxCategoryLen = 100
 )
+
+// MaxCategories caps how many subject labels one book carries. The shared
+// books row is written from form input on the save path, so this bounds
+// what one user can put there for everyone.
+const MaxCategories = 12
 
 // MaxShelves caps how many shelves one user can create. It only exists to
 // stop a runaway client from filling the table; no real home has this many.

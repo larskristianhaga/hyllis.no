@@ -520,9 +520,14 @@ func (h *handlers) confirmSubmit(w http.ResponseWriter, r *http.Request) {
 		Publisher: strings.TrimSpace(r.FormValue("publisher")),
 		Year:      year,
 		CoverURL:  strings.TrimSpace(r.FormValue("cover_url")),
-		Language:  strings.TrimSpace(r.FormValue("language")),
-		Pages:     pages,
-		Source:    source,
+		// The lookup's own shelf fields, carried through the preview so
+		// confirming a scan doesn't throw away what it found.
+		Format:       strings.TrimSpace(r.FormValue("format")),
+		BackCoverURL: strings.TrimSpace(r.FormValue("back_cover_url")),
+		Categories:   r.Form["categories"],
+		Language:     strings.TrimSpace(r.FormValue("language")),
+		Pages:        pages,
+		Source:       source,
 	}
 	h.addAndRender(w, r, shelf.AddRequest{Book: b}, "Fant boken, men kunne ikke lagre den. Prøv igjen.")
 }

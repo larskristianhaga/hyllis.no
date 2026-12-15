@@ -176,3 +176,96 @@ func TestShelvesRejectForeignShelf(t *testing.T) {
 		t.Errorf("place on foreign shelf = %d, want 404", rec.Code)
 	}
 }
+
+// Confirming a scanned book must keep what the lookup found — the binding
+// above all, since it is what makes the drawn shelf vary in height.
+func TestConfirmKeepsShelfFields(t *testing.T) {
+	h := newStack(t)
+
+	rec := call(h.confirmSubmit, "POST", "/books/confirm", url.Values{
+		"isbn": {"9788202000001"}, "title": {"Rødstrupe"}, "author": {"Jo Nesbø"},
+		"source": {"ark"}, "pages": {"528"},
+		"format":         {book.FormatPocket},
+		"back_cover_url": {"https://example.com/backcover.jpg"},
+		"categories":     {"Skjønnlitteratur", "Krimbøker og spenning"},
+	}, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("confirm: %d %s", rec.Code, rec.Body.String())
+	}
+
+	page, err := h.shelf.List(context.Background(), "u1", shelf.ListOptions{})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("List = %+v, %v", page, err)
+	}
+	got := page.Items[0].Book
+	if got.Format != book.FormatPocket {
+		t.Errorf("Format = %q, want %q", got.Format, book.FormatPocket)
+	}
+	if got.BackCoverURL != "https://example.com/backcover.jpg" {
+		t.Errorf("BackCoverURL = %q", got.BackCoverURL)
+	}
+	if len(got.Categories) != 2 || got.Categories[0] != "Skjønnlitteratur" {
+		t.Errorf("Categories = %v", got.Categories)
+	}
+	// And a pocket now stands lower than the default on the drawing.
+	if got.HeightMM() >= book.DefaultHeightMM {
+		t.Errorf("a pocket drew %d mm tall, want less than %d", got.HeightMM(), book.DefaultHeightMM)
+	}
+}
+
+// Every shelf on the page is drawn at one vertical scale, and nothing is
+// drawn above the top of the frame — a book taller than the default used
+// to be given a negative y, which clipped its title.
+func TestShelvesShareOneDrawingHeight(t *testing.T) {
+	h := newStack(t)
+	ctx := context.Background()
+
+	pockets, err := h.shelf.CreateShelf(ctx, "u1", "Bare pocket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixed, err := h.shelf.CreateShelf(ctx, "u1", "Med innbundet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	place := func(shelfID, isbn, title, format string) {
+		t.Helper()
+		res, err := h.shelf.Add(ctx, "u1", shelf.AddRequest{Book: book.Book{
+			ISBN: isbn, Title: title, Author: "A", Pages: 300, Format: format, Source: "ark",
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.shelf.Place(ctx, "u1", shelfID, res.Item.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	place(pockets.ID, "9788202000010", "En pocket", book.FormatPocket)
+	place(mixed.ID, "9788202000011", "En innbundet", book.FormatInnbundet)
+
+	html := call(h.shelvesPage, "GET", "/shelves", nil, "").Body.String()
+
+	boxes := regexp.MustCompile(`viewBox="0 0 \d+ (\d+)"`).FindAllStringSubmatch(html, -1)
+	if len(boxes) != 2 {
+		t.Fatalf("found %d drawings, want 2", len(boxes))
+	}
+	if boxes[0][1] != boxes[1][1] {
+		t.Errorf("drawings have heights %s and %s; both shelves must share one scale", boxes[0][1], boxes[1][1])
+	}
+	tall := (book.Book{Format: book.FormatInnbundet}).HeightMM()
+	if boxes[0][1] != fmt.Sprintf("%d", tall+shelfFloorMM) {
+		t.Errorf("drawing height = %s, want %d (the tallest book plus the shelf board)", boxes[0][1], tall+shelfFloorMM)
+	}
+
+	// No spine starts above the frame.
+	for _, m := range regexp.MustCompile(`class="spine__board" x="\d+" y="(-?\d+)"`).FindAllStringSubmatch(html, -1) {
+		if strings.HasPrefix(m[1], "-") {
+			t.Errorf("a spine was drawn at y=%s, above the top of the frame", m[1])
+		}
+	}
+	// And the pocket really is drawn lower than the hardback.
+	heights := regexp.MustCompile(`class="spine__board" x="\d+" y="\d+" width="\d+" height="(\d+)"`).FindAllStringSubmatch(html, -1)
+	if len(heights) != 2 || heights[0][1] == heights[1][1] {
+		t.Errorf("spine heights = %v, want two different ones", heights)
+	}
+}

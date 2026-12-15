@@ -37,6 +37,7 @@ type spineView struct {
 	EntryID string
 	Title   string
 	Author  string
+	Format  string
 	Label   string
 	X       int
 	Y       int
@@ -227,20 +228,33 @@ func (h *handlers) boardData(r *http.Request) (shelvesData, error) {
 		Shelves:  make([]shelfView, 0, len(board.Shelves)),
 		Unplaced: itemViews(board.Unplaced),
 	}
+	// Every shelf is drawn to the same height, so that one vertical scale
+	// covers the page: the SVGs are all rendered at the same CSS height,
+	// so a shelf of nothing but pockets must not stretch them to look as
+	// tall as the hardbacks on the shelf below. The tallest book anywhere
+	// sets it, and the default keeps a short shelf from being blown up.
+	tallest := book.DefaultHeightMM
+	for _, sh := range board.Shelves {
+		for i := range sh.Items {
+			tallest = max(tallest, sh.Items[i].Book.HeightMM())
+		}
+	}
 	for i := range board.Shelves {
-		data.Shelves = append(data.Shelves, layOutShelf(&board.Shelves[i]))
+		data.Shelves = append(data.Shelves, layOutShelf(&board.Shelves[i], tallest))
 	}
 	return data, nil
 }
 
 // layOutShelf turns one shelf's books into spine rectangles, placed side by
-// side from the left and standing on a common floor.
-func layOutShelf(sh *shelf.ShelfView) shelfView {
+// side from the left and standing on a common floor. tallestMM is the
+// drawing height shared by every shelf on the page, in millimetres, not
+// counting the shelf board itself.
+func layOutShelf(sh *shelf.ShelfView, tallestMM int) shelfView {
 	out := shelfView{
 		ID:     sh.ID,
 		Name:   sh.Name,
 		Count:  len(sh.Items),
-		Height: book.DefaultHeightMM + shelfFloorMM,
+		Height: tallestMM + shelfFloorMM,
 		FloorH: shelfFloorMM,
 	}
 	out.FloorY = out.Height - shelfFloorMM
@@ -254,6 +268,7 @@ func layOutShelf(sh *shelf.ShelfView) shelfView {
 			EntryID: it.ID,
 			Title:   it.Book.Title,
 			Author:  it.Book.Author,
+			Format:  it.Book.Format,
 			Label:   spineLabel(it.Book.Title, w),
 			X:       x,
 			Y:       top,

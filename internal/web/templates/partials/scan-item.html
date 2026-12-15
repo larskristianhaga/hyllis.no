@@ -65,6 +65,9 @@
       <input type="hidden" name="cover_url" value="{{.Book.CoverURL}}">
       <input type="hidden" name="language" value="{{.Book.Language}}">
       <input type="hidden" name="pages" value="{{.Book.Pages}}">
+      <input type="hidden" name="format" value="{{.Book.Format}}">
+      <input type="hidden" name="back_cover_url" value="{{.Book.BackCoverURL}}">
+      {{range .Book.Categories}}<input type="hidden" name="categories" value="{{.}}">{{end}}
       <input type="hidden" name="source" value="{{.Book.Source}}">
       <button type="submit" class="btn btn-primary btn-small">Legg til</button>
     </form>

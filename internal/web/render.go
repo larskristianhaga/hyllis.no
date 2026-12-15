@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/larskristianhaga/hyllis.no/internal/auth"
+	"github.com/larskristianhaga/hyllis.no/internal/book"
 )
 
 //go:embed templates
@@ -115,6 +116,7 @@ func newFuncMap() template.FuncMap {
 	return template.FuncMap{
 		"initial":     initial,
 		"sourceLabel": sourceLabel,
+		"formatLabel": formatLabel,
 		"isActive":    isActive,
 		"https":       httpsURL,
 		// asset returns a cache-busted /static URL, e.g.
@@ -159,6 +161,21 @@ func sourceLabel(source string) string {
 	}
 	return source
 }
+
+// formatLabels maps book.Book.Format's canonical values to the Norwegian
+// binding names shown in the UI.
+var formatLabels = map[string]string{
+	book.FormatPocket:     "Pocket",
+	book.FormatHeftet:     "Heftet",
+	book.FormatFleksibind: "Fleksibind",
+	book.FormatKartonert:  "Kartonert",
+	book.FormatInnbundet:  "Innbundet",
+	book.FormatSpiral:     "Spiral",
+}
+
+// formatLabel returns the binding's display name, or "" when no provider
+// told us what the binding is.
+func formatLabel(format string) string { return formatLabels[format] }
 
 // Renderer renders full pages (wrapped in the shared layout) and standalone
 // HTMX partials from the embedded templates.

@@ -15,6 +15,10 @@
       <dd>{{.ISBN}}</dd>
       <dt>Lagt til</dt>
       <dd>{{.CreatedAt.Format "02.01.2006"}}</dd>
+      {{with formatLabel .Format}}
+      <dt>Innbinding</dt>
+      <dd>{{.}}</dd>
+      {{end}}
       <dt>Kilde</dt>
       <dd>{{sourceLabel .Source}}</dd>
     </dl>

@@ -452,7 +452,10 @@ func validateAdd(req *AddRequest) error {
 	b.Author = strings.TrimSpace(b.Author)
 	b.Publisher = strings.TrimSpace(b.Publisher)
 	b.CoverURL = strings.TrimSpace(b.CoverURL)
+	b.BackCoverURL = strings.TrimSpace(b.BackCoverURL)
 	b.Language = strings.TrimSpace(b.Language)
+	b.Format = strings.TrimSpace(b.Format)
+	b.Categories = cleanCategories(b.Categories)
 	if b.Source == "" {
 		b.Source = "manual"
 	}
@@ -468,6 +471,8 @@ func validateAdd(req *AddRequest) error {
 		return ErrInvalidBook
 	case !validSource(b.Source):
 		return ErrInvalidBook
+	case !book.ValidFormat(b.Format):
+		return ErrInvalidBook
 	case !library.ValidStatus(req.Status):
 		return ErrInvalidStatus
 	case utf8.RuneCountInString(req.Notes) > MaxNotesLen:
@@ -476,6 +481,34 @@ func validateAdd(req *AddRequest) error {
 		return ErrLocationTooLong
 	}
 	return nil
+}
+
+// cleanCategories trims, drops blanks and duplicates, and bounds both the
+// number of labels and their length — this runs on the save path, where
+// the values come from a form rather than from a provider.
+func cleanCategories(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(in), MaxCategories))
+	seen := make(map[string]bool, len(in))
+	for _, c := range in {
+		c = strings.TrimSpace(c)
+		if c == "" || seen[c] {
+			continue
+		}
+		if utf8.RuneCountInString(c) > MaxCategoryLen {
+			c = string([]rune(c)[:MaxCategoryLen])
+		}
+		seen[c] = true
+		if out = append(out, c); len(out) == MaxCategories {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // validSource mirrors the check constraint on books.source (migrations

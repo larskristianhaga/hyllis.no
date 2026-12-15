@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,7 +47,25 @@ type arkResult struct {
 		Languages []string `json:"languages"`
 		ImageURL  string   `json:"image_url"`
 		Type      string   `json:"type_of_product"`
+		// Images holds every picture of the product. The file name says
+		// which is which: "default-<hash>.jpg" is the front, and about
+		// three products in five also have "backcover-<hash>.jpg". There
+		// are no spine pictures.
+		Images []string `json:"images"`
+		// Formats is the binding, e.g. ["Pocket"] or ["Innbundet"]. It
+		// also marks the products that aren't objects at all ("E-Bok
+		// (EPUB), nedlastbar"), which normalize away to no format.
+		Formats []string `json:"formats"`
+		// Groups is Ark's category tree. Each entry carries a display name
+		// and the path of the branch it sits on, so depth orders them from
+		// broad to specific.
+		Groups []arkGroup `json:"groups"`
 	} `json:"data"`
+}
+
+type arkGroup struct {
+	DisplayName string `json:"display_name"`
+	Path        string `json:"path"`
 }
 
 type arkResponse struct {
@@ -120,14 +139,74 @@ func (p *ArkProvider) Lookup(ctx context.Context, isbn string) (*book.Book, erro
 	}
 
 	return &book.Book{
-		ISBN:      isbn,
-		Title:     product.Value,
-		Author:    strings.Join(product.Data.Authors, ", "),
-		Publisher: product.Data.Publisher,
-		Year:      year,
-		CoverURL:  product.Data.ImageURL,
-		Language:  language,
+		ISBN:         isbn,
+		Title:        product.Value,
+		Author:       strings.Join(product.Data.Authors, ", "),
+		Publisher:    product.Data.Publisher,
+		Year:         year,
+		CoverURL:     product.Data.ImageURL,
+		BackCoverURL: arkBackCover(product.Data.Images),
+		Language:     language,
+		Format:       arkFormat(product.Data.Formats),
+		Categories:   arkCategories(product.Data.Groups),
 	}, nil
+}
+
+// arkFormat picks the first binding Ark lists that names a physical book.
+func arkFormat(formats []string) string {
+	for _, f := range formats {
+		if normalized := book.NormalizeFormat(f); normalized != "" {
+			return normalized
+		}
+	}
+	return ""
+}
+
+// arkBackCover returns the back-cover picture, if the product has one.
+func arkBackCover(images []string) string {
+	for _, u := range images {
+		if name := u[strings.LastIndexByte(u, '/')+1:]; strings.HasPrefix(name, "backcover") {
+			return u
+		}
+	}
+	return ""
+}
+
+// arkCategories flattens Ark's category tree into subject labels, broadest
+// first. The root ("Bøker") says nothing and is dropped, duplicate names
+// are collapsed, and names at the same depth are sorted so that the order
+// doesn't depend on which order the search happened to return them in —
+// it varies between identical calls.
+func arkCategories(groups []arkGroup) []string {
+	type entry struct {
+		name  string
+		depth int
+	}
+	entries := make([]entry, 0, len(groups))
+	seen := make(map[string]bool, len(groups))
+	for _, g := range groups {
+		name := strings.TrimSpace(g.DisplayName)
+		depth := strings.Count(strings.Trim(g.Path, "/"), "/") + 1
+		if name == "" || depth <= 1 || seen[name] {
+			continue
+		}
+		seen[name] = true
+		entries = append(entries, entry{name: name, depth: depth})
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	slices.SortFunc(entries, func(a, b entry) int {
+		if a.depth != b.depth {
+			return a.depth - b.depth
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.name)
+	}
+	return out
 }
 
 var _ Provider = (*ArkProvider)(nil)

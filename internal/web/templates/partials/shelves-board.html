@@ -47,6 +47,7 @@
     <li class="shelf-book">
       <span class="shelf-book__title">{{.Title}}</span>
       <span class="shelf-book__author">{{.Author}}</span>
+      {{with formatLabel .Format}}<span class="shelf-book__format">{{.}}</span>{{end}}
       <span class="shelf-book__actions">
         <button type="button" class="btn btn-small btn-secondary"
                 hx-post="/shelves/{{$shelf.ID}}/books/{{.EntryID}}/move" hx-vals='{"dir":"left"}'

@@ -255,3 +255,48 @@ func slicesEqual(a, b []string) bool {
 	}
 	return true
 }
+
+func TestAddValidatesShelfFields(t *testing.T) {
+	s := newService()
+	ctx := context.Background()
+	base := func() book.Book {
+		return book.Book{ISBN: "9788202000099", Title: "Bok", Author: "A", Source: "ark"}
+	}
+
+	bad := base()
+	bad.Format = "paperback"
+	if _, err := s.Add(ctx, "alice", shelf.AddRequest{Book: bad}); !errors.Is(err, shelf.ErrInvalidBook) {
+		t.Errorf("unknown format = %v, want ErrInvalidBook", err)
+	}
+
+	// Categories arrive from a form on the save path, so they're trimmed,
+	// de-duplicated and bounded.
+	messy := base()
+	messy.Format = book.FormatInnbundet
+	messy.Categories = []string{"  Krim  ", "Krim", "", strings.Repeat("x", shelf.MaxCategoryLen+50)}
+	for i := range shelf.MaxCategories + 5 {
+		messy.Categories = append(messy.Categories, fmt.Sprintf("Sjanger %d", i))
+	}
+	res, err := s.Add(ctx, "alice", shelf.AddRequest{Book: messy})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	got := res.Item.Book.Categories
+	if len(got) != shelf.MaxCategories {
+		t.Fatalf("stored %d categories, want the cap of %d", len(got), shelf.MaxCategories)
+	}
+	if got[0] != "Krim" {
+		t.Errorf("first category = %q, want it trimmed to %q", got[0], "Krim")
+	}
+	if len(got) > 1 && got[1] == "Krim" {
+		t.Error("duplicate category was stored")
+	}
+	for _, c := range got {
+		if len([]rune(c)) > shelf.MaxCategoryLen {
+			t.Errorf("category %q is longer than the cap", c)
+		}
+	}
+	if res.Item.Book.Format != book.FormatInnbundet {
+		t.Errorf("Format = %q, want it kept", res.Item.Book.Format)
+	}
+}
