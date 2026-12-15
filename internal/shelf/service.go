@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/larskristianhaga/hyllis.no/internal/book"
@@ -437,4 +438,95 @@ func passesFieldFilter(b *book.Book, field string) bool {
 	default:
 		return true
 	}
+}
+
+// Snapshot returns the newest recent entries of userID's library (newest
+// added first) together with statistics for all of it. now decides what
+// "today" and "this week" mean in Stats, and should be in the viewer's time
+// zone; the entries' timestamps are reported in its location.
+func (s *Service) Snapshot(ctx context.Context, userID string, recent int, now time.Time) (*Snapshot, error) {
+	rows, err := s.userRows(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	page := pageOf(rows, normalizeListOptions(ListOptions{PerPage: recent}))
+	return &Snapshot{Recent: page.Items, Stats: statsOf(rows, now)}, nil
+}
+
+// authorTally counts one author's books, keyed case-insensitively, keeping
+// the spelling to display them under.
+type authorTally struct {
+	name  string
+	count int
+}
+
+// statsOf summarizes rows (newest-added-first, see userRows) as of now.
+func statsOf(rows []libraryRow, now time.Time) Stats {
+	st := Stats{Total: len(rows)}
+	weekAgo := now.AddDate(0, 0, -7)
+	byAuthor := make(map[string]authorTally, len(rows))
+
+	for _, row := range rows {
+		b := row.Book
+		switch row.Entry.Status {
+		case library.StatusReading:
+			st.Reading++
+		case library.StatusRead:
+			st.Read++
+		default:
+			// Unknown or empty statuses read as unread, exactly as item() does.
+			st.Unread++
+		}
+
+		if b.Pages > 0 {
+			st.Pages += b.Pages
+		}
+		if b.CoverURL == "" {
+			st.NoCover++
+		}
+		if author := strings.TrimSpace(b.Author); author != "" {
+			key := strings.ToLower(author)
+			tally, seen := byAuthor[key]
+			if !seen {
+				// rows are newest-first, so this is how the author is
+				// spelled on their most recently added book.
+				tally.name = author
+			}
+			tally.count++
+			byAuthor[key] = tally
+			// Only a strict increase moves the top spot, so a tie keeps the
+			// author whose newest book is newest.
+			if tally.count > st.TopAuthorCount {
+				st.TopAuthor, st.TopAuthorCount = tally.name, tally.count
+			}
+		}
+		if b.Year > 0 {
+			if st.OldestYear == 0 || b.Year < st.OldestYear {
+				st.OldestYear = b.Year
+			}
+			if b.Year > st.NewestYear {
+				st.NewestYear = b.Year
+			}
+		}
+
+		added := row.Entry.AddedAt.In(now.Location())
+		if sameDay(added, now) {
+			st.AddedToday++
+		}
+		if added.After(weekAgo) {
+			st.AddedThisWeek++
+		}
+		if added.After(st.LastAdded) {
+			st.LastAdded = added
+		}
+	}
+
+	st.Authors = len(byAuthor)
+	return st
+}
+
+func sameDay(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
 }

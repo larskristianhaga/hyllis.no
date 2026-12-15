@@ -14,6 +14,7 @@ import (
 	"github.com/larskristianhaga/hyllis.no/internal/auth"
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 	"github.com/larskristianhaga/hyllis.no/internal/library"
+	"github.com/larskristianhaga/hyllis.no/internal/quip"
 	"github.com/larskristianhaga/hyllis.no/internal/shelf"
 	"github.com/larskristianhaga/hyllis.no/internal/web"
 )
@@ -48,6 +49,10 @@ const homeRecentLimit = 4
 
 type homeData struct {
 	Books []*book.Book
+	// Quip is the light-hearted one-liner at the top of the page, drawn
+	// fresh on every visit from the clock, the calendar and the visitor's
+	// own library. It is the zero Quip when there is nothing to say.
+	Quip quip.Quip
 	// Name is the visitor's display name, set only when they actually chose
 	// one at signup — the profile's display name falls back to their email
 	// when they didn't, and greeting someone by their own email isn't a
@@ -167,19 +172,53 @@ func itemViews(items []shelf.Item) []*book.Book {
 // also shows their own most-recently-added books; logged-out visitors see a
 // generic landing view with no personal data.
 func (h *handlers) home(w http.ResponseWriter, r *http.Request) {
+	// Clock- and calendar-only facts: all a logged-out visitor gets, and
+	// the fallback when we cannot read the library.
+	facts := quip.Facts{Now: now()}
+
 	if _, ok := auth.UserFromContext(r.Context()); !ok {
-		h.render.Page(w, r, "home", homeData{})
+		h.render.Page(w, r, "home", homeData{Quip: quip.Pick(facts, nil)})
 		return
 	}
 
 	data := homeData{Name: h.displayName(r)}
-	page, err := h.shelf.List(r.Context(), userID(r), shelf.ListOptions{PerPage: homeRecentLimit})
+	snapshot, err := h.shelf.Snapshot(r.Context(), userID(r), homeRecentLimit, facts.Now)
 	if err != nil {
-		h.log.Error("home: list library failed", "error", err)
+		h.log.Error("home: library snapshot failed", "error", err)
 	} else {
-		data.Books = itemViews(page.Items)
+		data.Books = itemViews(snapshot.Recent)
+		facts = quipFacts(facts.Now, snapshot.Stats)
 	}
+	data.Quip = quip.Pick(facts, nil)
 	h.render.Page(w, r, "home", data)
+}
+
+// quipFacts maps a library snapshot onto the facts a front page greeting is
+// built from. It is the only place the two vocabularies meet: internal/quip
+// knows nothing about the bookshelf, and internal/shelf nothing about jokes.
+func quipFacts(now time.Time, st shelf.Stats) quip.Facts {
+	f := quip.Facts{
+		Now:                now,
+		LoggedIn:           true,
+		Total:              st.Total,
+		Unread:             st.Unread,
+		Reading:            st.Reading,
+		Read:               st.Read,
+		Pages:              st.Pages,
+		Authors:            st.Authors,
+		TopAuthor:          st.TopAuthor,
+		TopAuthorCount:     st.TopAuthorCount,
+		OldestYear:         st.OldestYear,
+		NewestYear:         st.NewestYear,
+		AddedToday:         st.AddedToday,
+		AddedThisWeek:      st.AddedThisWeek,
+		NoCover:            st.NoCover,
+		DaysSinceLastAdded: -1,
+	}
+	if !st.LastAdded.IsZero() {
+		f.DaysSinceLastAdded = max(int(now.Sub(st.LastAdded).Hours()/24), 0)
+	}
+	return f
 }
 
 // displayName returns the visitor's chosen name, or "" both on lookup
