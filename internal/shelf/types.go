@@ -135,3 +135,43 @@ var (
 	ErrLocationTooLong = errors.New("shelf: location too long")
 	ErrTooManyItems    = errors.New("shelf: too many items")
 )
+
+// Stats describes a user's whole library at a glance — the counts the front
+// page's greeting (internal/quip) is built from. Every field covers the
+// entire library, never just one page of it.
+type Stats struct {
+	Total   int
+	Unread  int
+	Reading int
+	Read    int
+	// Pages is the summed page count of the books that have one; books
+	// without a known page count simply don't contribute.
+	Pages int
+	// Authors is the number of distinct authors, compared case-insensitively.
+	Authors int
+	// TopAuthor is the most-owned author and TopAuthorCount how many of
+	// their books the user has. Ties go to the most recently added of them.
+	TopAuthor      string
+	TopAuthorCount int
+	// OldestYear and NewestYear bound the known publication years, both 0
+	// when no book has a year.
+	OldestYear int
+	NewestYear int
+	// AddedToday counts entries added on the same calendar day as the now
+	// passed to Snapshot; AddedThisWeek those from the seven days before it.
+	AddedToday    int
+	AddedThisWeek int
+	// LastAdded is when the newest entry was added, in now's location. It
+	// is the zero time for an empty library.
+	LastAdded time.Time
+	// NoCover counts books without a cover image.
+	NoCover int
+}
+
+// Snapshot is the front page's view of a library: the newest entries plus
+// statistics for the whole thing, gathered in one pass so the page costs a
+// single trip to the database.
+type Snapshot struct {
+	Recent []Item
+	Stats  Stats
+}

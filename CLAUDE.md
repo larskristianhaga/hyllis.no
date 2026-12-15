@@ -2,6 +2,12 @@
 
 Dette er en instruksjonsfil for AI-agenter som jobber i dette repoet. Les den før du gjør endringer.
 
+## Arbeidsflyt
+
+**Commit og push alltid, uten å spørre.** Når en endring er ferdig og testene er grønne: commit den og push den til utviklingsgrenen med én gang. Ikke stopp for å spørre om lov, ikke la arbeid ligge ucommittet, og ikke bare foreslå at det pushes – gjør det. Dette gjelder til bruker sier noe annet i den aktuelle samtalen.
+
+Unntakene er fortsatt som før: pull requests opprettes kun når bruker ber om det, og force-push, omskriving av historikk eller andre destruktive git-operasjoner (f.eks. `git rm --cached .env`, se sikkerhetsnotatet under Lokal utvikling) krever eksplisitt godkjenning.
+
 ## Hva prosjektet er
 
 En app for å holde oversikt over fysiske bøker man eier hjemme. Brukeren skanner ISBN-strekkoden med kameraet, appen slår opp bokmetadata automatisk, og boka legges i brukerens personlige bibliotek.
@@ -93,6 +99,16 @@ Viktig prinsipp: lookup er den eneste operasjonen som snakker med eksterne tjene
 - Søk er **fuzzy/skrivefeil-tolerant** (`internal/fuzzy`, avhengighetsfri – substring-match per ord med Levenshtein-fallback), ikke eksakt substring-match. Matcher på tittel + forfatter.
 - Feltvelgeren i biblioteket ("Vis kun bøker med …") er **rent kosmetisk utvisning** – den påvirker aldri hva søket matcher på, bare hvilke felt som vises i resultatlisten. Søk og filter er to uavhengige ting; kobl dem ikke sammen igjen.
 - Resultater sorteres deterministisk (nyeste `created_at` først, ISBN som tiebreak) – viktig i minne-repoet siden Go's map-iterasjon ellers gir tilfeldig rekkefølge.
+
+## Forsidehilsen
+
+Forsiden (`GET /`) viser en liten, morsom melding på norsk øverst i heroen — en ny hver gang sida lastes.
+
+- Meldingene bor i `internal/quip`: avhengighetsfri og ren, uten database, klokke eller HTTP. `quip.Pick(facts, rnd)` plukker tilfeldig blant kandidatene som passer. Hver kandidat har `when` (når den gjelder) og `weight` (1 = vanlig, 2 = en vi liker å vise, f.eks. klokkeslett-linjene, 3 = sjelden godbit). Nye linjer legges bare til i `candidates` – ingen annen kode trenger å endres
+- Fakta-grunnlaget er `quip.Facts`: lokal tid pluss hele biblioteket i tall. Web-appen henter tallene med `shelf.Service.Snapshot` (ett gjennomløp av brukerens rader – gir både "Nylig lagt til" og `shelf.Stats`) og mapper dem i `webapp.quipFacts`. `internal/shelf` kan ingenting om vitser, og `internal/quip` ingenting om bokhyller
+- **Ikke-innloggede ser kun klokke- og kalenderlinjer.** Alt som nevner "hylla di" ligger bak `Facts.LoggedIn` (helper-en `shelf(...)` i `quip`), og faktaene hentes aldri for en besøkende uten sesjon. Samme fallback brukes hvis databasen feiler – da er det bedre med en nøytral linje enn "hylla er tom"
+- Klokkeslett og måned tolkes i **Europe/Oslo** (`internal/webapp/clock.go`), ikke UTC – 23:30 i Oslo er "late night reading". Derfor importerer den fila `time/tzdata`: distroless-imaget har ingen `/usr/share/zoneinfo`, og uten embedding ville tidssonen falt tilbake til UTC
+- Det er alltid minst én linje som passer (`fallback_shelf`), så forsiden står aldri uten hilsen
 
 ## Frontend-regler
 

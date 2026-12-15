@@ -183,6 +183,26 @@ a {
   margin: 0 0 var(--spacing-1);
 }
 
+/* The front page greeting (internal/quip): a new line on every visit, so it
+   gets its own weight — louder than the tagline, quieter than the title. */
+.hero__quip {
+  max-width: 28rem;
+  margin: 0 auto var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-2);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  font-size: 1rem;
+  text-wrap: balance;
+}
+
+/* Inline rather than a flex item, so a line that wraps keeps its emoji
+   snug against the first word instead of pinned to the left edge. */
+.hero__quip-emoji {
+  margin-right: 0.4em;
+  font-size: 1.15rem;
+}
+
 .hero__tagline {
   color: var(--color-muted);
   font-size: 1.05rem;
