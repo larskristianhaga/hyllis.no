@@ -311,6 +311,7 @@ func runBackfill(ctx context.Context, logger *slog.Logger, args []string) error 
 	fs := flag.NewFlagSet("backfill", flag.ContinueOnError)
 	dryRun := fs.Bool("dry-run", false, "look everything up and report what would change, without writing")
 	limit := fs.Int("limit", 0, "stop after this many lookups (0 = no limit)")
+	all := fs.Bool("all", false, "look every book up again, not only the ones with gaps: a full resync")
 	delay := fs.Duration("delay", backfill.DefaultDelay, "pause between lookups, to be kind to the providers")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -350,11 +351,12 @@ func runBackfill(ctx context.Context, logger *slog.Logger, args []string) error 
 		DryRun: *dryRun,
 		Limit:  *limit,
 		Delay:  *delay,
+		All:    *all,
 	})
 	log.Info("backfill summary",
 		"books", res.Scanned, "candidates", res.Candidates, "looked_up", res.LookedUp,
 		"enriched", res.Enriched, "unchanged", res.Unchanged, "not_found", res.NotFound,
 		"failed", res.Failed, "replaced_manual", res.Replaced, "fields", res.Fields,
-		"dry_run", *dryRun)
+		"all", *all, "dry_run", *dryRun)
 	return runErr
 }

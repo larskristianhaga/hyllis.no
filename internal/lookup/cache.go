@@ -18,7 +18,11 @@ import (
 // v3 entries are only permanent when every field is set — a v2 entry could
 // be permanent while lacking a cover, so v2 is no longer read. v4 entries
 // can carry the binding, back cover and categories, which a permanent v3
-// entry would never gain, so v3 is no longer read either.
+// entry would never gain, so v3 is no longer read either. v5 entries can
+// carry the colours read off the cover pictures, which a permanent v4
+// entry would never gain, so v4 is no longer read either — which also
+// means the first lookup of any ISBN after that bump re-asks every
+// provider and fetches both pictures afresh.
 const (
 	cacheKeyPrefix = "isbn:v5:"
 	missKeyPrefix  = "isbn:v5:miss:"

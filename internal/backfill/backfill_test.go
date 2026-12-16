@@ -453,3 +453,60 @@ func TestWorthALookupIsFalseOnceEverythingIsThere(t *testing.T) {
 		t.Errorf("worthALookup(%+v) = true, want false", complete)
 	}
 }
+
+func TestAllLooksUpEveryBookIncludingTheCompleteOnes(t *testing.T) {
+	complete := pocket("9788205578449", "Panserhjerte")
+	gappy := storedWithoutShelfFields("9788203462276", "Rødstrupe")
+	books, enricher := newFixture(&complete, gappy)
+	lookups := &fakeLookups{found: map[string]book.Book{
+		"9788203462276": pocket("9788203462276", "Rødstrupe"),
+		"9788205578449": pocket("9788205578449", "Panserhjerte"),
+	}}
+
+	res, err := Run(context.Background(), books, lookups, enricher, testLog(), fastOpts(Options{All: true}))
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Candidates != 2 || res.LookedUp != 2 {
+		t.Fatalf("got %d candidates and %d lookups, want both books", res.Candidates, res.LookedUp)
+	}
+	if !slices.Contains(lookups.calls, "9788205578449") {
+		t.Errorf("looked up %v, want the complete book included too", lookups.calls)
+	}
+	// The complete one had nothing to gain, so it is reported as such
+	// rather than counted as work done.
+	if res.Unchanged != 1 || res.Enriched != 1 {
+		t.Errorf("got %+v, want one unchanged and one enriched", res)
+	}
+}
+
+func TestAllStillRespectsTheLimit(t *testing.T) {
+	var rows []*book.Book
+	for _, isbn := range []string{"9788203462276", "9788205578449", "9788203462627"} {
+		b := pocket(isbn, "Bok "+isbn)
+		rows = append(rows, &b)
+	}
+	books, enricher := newFixture(rows...)
+	lookups := &fakeLookups{}
+
+	res, err := Run(context.Background(), books, lookups, enricher, testLog(), fastOpts(Options{All: true, Limit: 1}))
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Candidates != 3 || res.LookedUp != 1 {
+		t.Errorf("got %d candidates and %d lookups, want 3 and 1", res.Candidates, res.LookedUp)
+	}
+}
+
+func TestAllSkipsRowsWithoutAnISBNToLookUp(t *testing.T) {
+	books, enricher := newFixture(&book.Book{Title: "Uten isbn", Source: "manual"})
+	lookups := &fakeLookups{}
+
+	res, err := Run(context.Background(), books, lookups, enricher, testLog(), fastOpts(Options{All: true}))
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Candidates != 0 || len(lookups.calls) != 0 {
+		t.Errorf("got %d candidates and calls %v, want neither: there is nothing to look up by", res.Candidates, lookups.calls)
+	}
+}

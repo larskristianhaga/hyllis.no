@@ -56,6 +56,12 @@ type Options struct {
 	// Limit stops after looking up this many books. 0 means no limit.
 	// Useful for trying the job on a handful of rows first.
 	Limit int
+	// All looks every book up again instead of only the ones a lookup
+	// could still improve. It is how a full resync is asked for: after
+	// the cache's key version is bumped, every lookup goes back out to
+	// the providers and fetches the pictures again, so this is what
+	// refreshes a whole library rather than patching its gaps.
+	All bool
 	// Delay is how long to wait between lookups. A lookup that misses the
 	// Redis cache fans out to nine external providers, one of which bills
 	// us a quota, so the default pace is deliberately unhurried rather
@@ -71,8 +77,10 @@ const DefaultDelay = time.Second
 type Result struct {
 	// Scanned is how many rows the job read.
 	Scanned int
-	// Candidates is how many of those a lookup could still improve (see
-	// worthALookup). The rest were skipped without a lookup.
+	// Candidates is how many of those are to be looked up: the ones a
+	// lookup could still improve (see worthALookup), or every book that
+	// has an ISBN when Options.All is set. The rest were skipped without
+	// a lookup.
 	Candidates int
 	// LookedUp is how many lookups were actually made — Candidates, less
 	// whatever Limit or a cancelled context cut off.
@@ -115,7 +123,7 @@ func Run(ctx context.Context, books Books, lookups Lookups, enricher Enricher, l
 
 	var todo []*book.Book
 	for _, b := range all {
-		if b.ISBN != "" && worthALookup(b) {
+		if b.ISBN != "" && (opts.All || worthALookup(b)) {
 			todo = append(todo, b)
 		}
 	}
@@ -126,7 +134,7 @@ func Run(ctx context.Context, books Books, lookups Lookups, enricher Enricher, l
 
 	log.Info("backfill: starting",
 		"books", res.Scanned, "candidates", res.Candidates, "to_look_up", len(todo),
-		"dry_run", opts.DryRun, "delay", opts.Delay)
+		"all", opts.All, "dry_run", opts.DryRun, "delay", opts.Delay)
 
 	for i, stored := range todo {
 		if i > 0 {
