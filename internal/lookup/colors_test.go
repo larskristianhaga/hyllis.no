@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/larskristianhaga/hyllis.no/internal/book"
+	"github.com/larskristianhaga/hyllis.no/internal/safefetch"
 )
 
 // fakeColorist answers from a table of URLs; anything else fails, as an
@@ -276,15 +278,63 @@ func (w *byteWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// coloristAgainst builds an HTTPColorist that reaches srv. The real client
+// (internal/safefetch) refuses loopback addresses, which is exactly where
+// httptest lives, so the dialler is swapped for one that always connects
+// to srv — the https-only rule, the certificate check and everything else
+// stay on, which is why srv must be a TLS server.
+//
+// testHost is the name in httptest's certificate, so requests go to a URL
+// that verifies.
+const testHost = "https://example.com"
+
+func coloristAgainst(t *testing.T, srv *httptest.Server) *HTTPColorist {
+	t.Helper()
+	c := NewHTTPColorist()
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+	c.client.Transport = tr
+	return c
+}
+
+// A picture URL out of a provider's JSON must not be able to point the API
+// at something inside the network it runs in, nor at a scheme that isn't
+// the web.
+func TestHTTPColoristRefusesWhatItWillNotFetch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("a request reached a loopback server")
+	}))
+	defer srv.Close()
+
+	c := NewHTTPColorist()
+	for _, raw := range []string{
+		"",
+		"file:///etc/passwd",
+		"javascript:alert(1)",
+		"data:image/png;base64,AAAA",
+		"/relative.png",
+		// Resolves and listens, but is loopback.
+		"https://" + srv.Listener.Addr().String() + "/front.jpg",
+		// The classic: cloud instance metadata.
+		"http://169.254.169.254/latest/meta-data/",
+	} {
+		if _, err := c.Colors(context.Background(), raw); !errors.Is(err, safefetch.ErrRefused) {
+			t.Errorf("Colors(%q) err = %v, want safefetch.ErrRefused", raw, err)
+		}
+	}
+}
+
 func TestHTTPColoristReadsARealJPEG(t *testing.T) {
 	body := solidJPEG(t, color.RGBA{R: 0x8b, G: 0x2f, B: 0x2f, A: 0xff})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
 		_, _ = w.Write(body)
 	}))
 	defer srv.Close()
 
-	got, err := NewHTTPColorist().Colors(context.Background(), srv.URL+"/front.jpg")
+	got, err := coloristAgainst(t, srv).Colors(context.Background(), testHost+"/front.jpg")
 	if err != nil {
 		t.Fatalf("Colors: %v", err)
 	}
@@ -308,12 +358,12 @@ func TestHTTPColoristReadsAPNG(t *testing.T) {
 	if err := png.Encode(&byteWriter{&body}, img); err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(body)
 	}))
 	defer srv.Close()
 
-	got, err := NewHTTPColorist().Colors(context.Background(), srv.URL+"/front.png")
+	got, err := coloristAgainst(t, srv).Colors(context.Background(), testHost+"/front.png")
 	if err != nil {
 		t.Fatalf("Colors: %v", err)
 	}
@@ -323,29 +373,29 @@ func TestHTTPColoristReadsAPNG(t *testing.T) {
 }
 
 func TestHTTPColoristRejectsWhatIsNotAPicture(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("<html>not a picture at all</html>"))
 	}))
 	defer srv.Close()
 
-	if _, err := NewHTTPColorist().Colors(context.Background(), srv.URL); err == nil {
+	if _, err := coloristAgainst(t, srv).Colors(context.Background(), testHost); err == nil {
 		t.Error("Colors: want an error for something that isn't an image")
 	}
 }
 
 func TestHTTPColoristReportsANon200(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "gone", http.StatusNotFound)
 	}))
 	defer srv.Close()
 
-	if _, err := NewHTTPColorist().Colors(context.Background(), srv.URL); err == nil {
+	if _, err := coloristAgainst(t, srv).Colors(context.Background(), testHost); err == nil {
 		t.Error("Colors: want an error for a 404")
 	}
 }
 
 func TestHTTPColoristStopsReadingAnEndlessBody(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		chunk := make([]byte, 64<<10)
 		for {
 			if _, err := w.Write(chunk); err != nil {
@@ -355,12 +405,12 @@ func TestHTTPColoristStopsReadingAnEndlessBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := NewHTTPColorist()
+	c := coloristAgainst(t, srv)
 	c.maxBytes = 256 << 10
 	// It must come back with a decode error rather than reading for ever.
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.Colors(context.Background(), srv.URL)
+		_, err := c.Colors(context.Background(), testHost)
 		done <- err
 	}()
 	select {
