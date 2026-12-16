@@ -103,16 +103,30 @@ type Service struct {
 	missTTL       time.Duration
 	partialTTL    time.Duration
 	incompleteTTL time.Duration
+
+	colors      Colorist
+	colorBudget time.Duration
+}
+
+// Option configures a Service at construction.
+type Option func(*Service)
+
+// WithColorist makes the Service read the dominant colours out of each
+// resolved book's cover pictures. Without it a lookup is pure metadata and
+// fetches no images at all, which is how the tests and any caller without a
+// use for colours should run.
+func WithColorist(c Colorist) Option {
+	return func(s *Service) { s.colors = c }
 }
 
 // NewService builds a Service. providers are in priority order, highest
 // first.
-func NewService(cache Cache, providers []Provider, log *slog.Logger) *Service {
+func NewService(cache Cache, providers []Provider, log *slog.Logger, opts ...Option) *Service {
 	breakers := make([]*breaker, len(providers))
 	for i := range breakers {
 		breakers[i] = newBreaker(defaultBreakerThreshold, defaultBreakerCooldown)
 	}
-	return &Service{
+	s := &Service{
 		cache:         cache,
 		providers:     providers,
 		breakers:      breakers,
@@ -123,7 +137,12 @@ func NewService(cache Cache, providers []Provider, log *slog.Logger) *Service {
 		missTTL:       defaultMissTTL,
 		partialTTL:    defaultPartialTTL,
 		incompleteTTL: defaultIncompleteTTL,
+		colorBudget:   defaultColorBudget,
 	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // Resolve looks up isbn in the cache first (always awaited before anything
@@ -412,15 +431,18 @@ var bookFields = []bookField{
 // provider that adds them later gets a chance; anything else for
 // partialTTL, so it gets another go soon.
 func (s *Service) finish(ctx context.Context, isbn string, b *book.Book, complete bool, start time.Time) (*book.Book, error) {
+	s.addColors(ctx, b)
+
 	ttl := time.Duration(0)
 	switch {
 	case !complete:
 		ttl = s.partialTTL
-	case missingFields(b) > 0:
+	case missingFields(b) > 0 || s.colorsPending(b):
 		ttl = s.incompleteTTL
 	}
 	s.log.Info("lookup: resolved", "source", b.Source, "isbn", isbn, "title", b.Title,
 		"complete", complete, "missing_fields", missingFields(b), "sources", b.Sources,
+		"cover_colors", len(b.CoverColors), "back_cover_colors", len(b.BackCoverColors),
 		"elapsed_ms", time.Since(start).Milliseconds())
 	if err := s.cache.Set(ctx, isbn, b, ttl); err != nil {
 		s.log.Warn("lookup: cache set failed", "isbn", isbn, "error", err)

@@ -68,6 +68,8 @@
       <input type="hidden" name="format" value="{{.Book.Format}}">
       <input type="hidden" name="back_cover_url" value="{{.Book.BackCoverURL}}">
       {{range .Book.Categories}}<input type="hidden" name="categories" value="{{.}}">{{end}}
+      {{range .Book.CoverColors}}<input type="hidden" name="cover_colors" value="{{.}}">{{end}}
+      {{range .Book.BackCoverColors}}<input type="hidden" name="back_cover_colors" value="{{.}}">{{end}}
       <input type="hidden" name="source" value="{{.Book.Source}}">
       <button type="submit" class="btn btn-primary btn-small">Legg til</button>
     </form>

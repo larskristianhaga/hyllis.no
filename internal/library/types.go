@@ -29,8 +29,6 @@ func ValidStatus(s string) bool {
 // ShelfID is the physical shelf the book has been placed on, or "" when the
 // user owns it but hasn't placed it anywhere; SortIndex is its position on
 // that shelf, left to right, and is meaningless while ShelfID is empty.
-// Location is the older free-text "plassering" note and is independent of
-// both — placing a book on a shelf never rewrites it.
 type Entry struct {
 	ID        string
 	UserID    string
@@ -38,7 +36,6 @@ type Entry struct {
 	AddedAt   time.Time
 	Status    string
 	Notes     string
-	Location  string
 	ShelfID   string
 	SortIndex int
 }

@@ -66,8 +66,8 @@ func TestLibraryLifecycleAndOwnership(t *testing.T) {
 		t.Errorf("GetByISBN = %+v, %v", owned, err)
 	}
 
-	upd, err := s.Update(ctx, alice, id, shelf.EntryUpdate{Status: library.StatusReading, Notes: " god ", Location: "Stue"})
-	if err != nil || upd.Status != library.StatusReading || upd.Notes != "god" || upd.Location != "Stue" {
+	upd, err := s.Update(ctx, alice, id, shelf.EntryUpdate{Status: library.StatusReading, Notes: " god "})
+	if err != nil || upd.Status != library.StatusReading || upd.Notes != "god" {
 		t.Errorf("Update = %+v, %v", upd, err)
 	}
 	if _, err := s.Update(ctx, alice, id, shelf.EntryUpdate{Status: "bogus"}); !errors.Is(err, shelf.ErrInvalidStatus) {
@@ -224,5 +224,48 @@ func TestEnrichHelpsOtherOwners(t *testing.T) {
 	}
 	if it, _ := s.GetByISBN(ctx, "alice", known); it.Book.Title != "Sult" || it.Book.CoverURL != "https://c/sult.jpg" {
 		t.Fatalf("manual Enrich changed the row: %+v", it.Book)
+	}
+}
+
+// Colours reach the save path through a hidden form field, so by the time
+// they get here they are user input like anything else, however well-formed
+// internal/palette left them.
+func TestAddKeepsOnlyWellFormedColors(t *testing.T) {
+	s := newService()
+	ctx := context.Background()
+
+	res, err := s.Add(ctx, "alice", shelf.AddRequest{Book: book.Book{
+		ISBN: known, Title: "Rødstrupe", Author: "Jo Nesbø", Source: "ark",
+		CoverColors: []string{
+			" #8B2F2F ",           // trimmed and lower-cased
+			"#8b2f2f",             // the same colour again
+			"red",                 // not a colour we write
+			"#fff",                // too short
+			"javascript:alert(1)", // not going anywhere near a page
+			"#f0ece4", "#1a1a1a", "#222222", "#333333", "#444444", "#555555",
+		},
+		BackCoverColors: []string{"nonsense"},
+	}})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+
+	got := res.Item.Book.CoverColors
+	if len(got) > 5 {
+		t.Errorf("CoverColors = %v, want at most 5", got)
+	}
+	for _, c := range got {
+		if len(c) != 7 || c[0] != '#' {
+			t.Errorf("CoverColors = %v, want only #rrggbb values", got)
+		}
+	}
+	if len(got) == 0 || got[0] != "#8b2f2f" {
+		t.Errorf("CoverColors = %v, want the trimmed, lower-cased colour first", got)
+	}
+	if len(got) > 1 && got[1] == "#8b2f2f" {
+		t.Errorf("CoverColors = %v, want the duplicate dropped", got)
+	}
+	if res.Item.Book.BackCoverColors != nil {
+		t.Errorf("BackCoverColors = %v, want nothing kept from junk", res.Item.Book.BackCoverColors)
 	}
 }

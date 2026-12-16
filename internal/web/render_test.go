@@ -76,7 +76,7 @@ func TestTemplatesParseAndRender(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	if err := rd.Partial(rec, "entry-details", map[string]any{
-		"ID": "e1", "Status": "read", "Notes": "n", "Location": "l", "Saved": true, "Error": "",
+		"ID": "e1", "Status": "read", "Notes": "n", "Saved": true, "Error": "",
 	}); err != nil {
 		t.Fatalf("render entry-details: %v", err)
 	}

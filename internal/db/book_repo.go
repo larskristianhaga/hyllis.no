@@ -44,9 +44,14 @@ type bookModel struct {
 	BackCover *string `bun:"back_cover_url"`
 	// Categories is a Postgres text[]; the array tag is what makes Bun
 	// write and read it as one.
-	Categories []string     `bun:"categories,array"`
-	Source     string       `bun:"source"`
-	CreatedAt  sql.NullTime `bun:"created_at,nullzero,default:now()"`
+	Categories []string `bun:"categories,array"`
+	// CoverColors and BackCoverColors are text[] too: '#rrggbb' strings,
+	// most of the picture first. Never the spine's colour (migration
+	// 000017).
+	CoverColors     []string     `bun:"cover_colors,array"`
+	BackCoverColors []string     `bun:"back_cover_colors,array"`
+	Source          string       `bun:"source"`
+	CreatedAt       sql.NullTime `bun:"created_at,nullzero,default:now()"`
 }
 
 func toBook(m *bookModel) *book.Book {
@@ -79,6 +84,8 @@ func toBook(m *bookModel) *book.Book {
 		b.BackCoverURL = *m.BackCover
 	}
 	b.Categories = m.Categories
+	b.CoverColors = m.CoverColors
+	b.BackCoverColors = m.BackCoverColors
 	if m.CreatedAt.Valid {
 		b.CreatedAt = m.CreatedAt.Time
 	}
@@ -87,19 +94,21 @@ func toBook(m *bookModel) *book.Book {
 
 func fromBook(b *book.Book) *bookModel {
 	return &bookModel{
-		ID:         b.ID,
-		ISBN:       b.ISBN,
-		Title:      b.Title,
-		Author:     b.Author,
-		Publisher:  nullableString(b.Publisher),
-		Year:       nullableInt(b.Year),
-		CoverURL:   nullableString(b.CoverURL),
-		Language:   nullableString(b.Language),
-		Pages:      nullableInt(b.Pages),
-		Format:     nullableString(b.Format),
-		BackCover:  nullableString(b.BackCoverURL),
-		Categories: b.Categories,
-		Source:     b.Source,
+		ID:              b.ID,
+		ISBN:            b.ISBN,
+		Title:           b.Title,
+		Author:          b.Author,
+		Publisher:       nullableString(b.Publisher),
+		Year:            nullableInt(b.Year),
+		CoverURL:        nullableString(b.CoverURL),
+		Language:        nullableString(b.Language),
+		Pages:           nullableInt(b.Pages),
+		Format:          nullableString(b.Format),
+		BackCover:       nullableString(b.BackCoverURL),
+		Categories:      b.Categories,
+		CoverColors:     b.CoverColors,
+		BackCoverColors: b.BackCoverColors,
+		Source:          b.Source,
 	}
 }
 
@@ -204,7 +213,8 @@ func (r *BookRepository) Swap(ctx context.Context, old, next *book.Book) (bool, 
 	res, err := r.db.NewUpdate().
 		Model(m).
 		Column("title", "author", "publisher", "year", "cover_url", "language", "pages",
-			"format", "back_cover_url", "categories", "source").
+			"format", "back_cover_url", "categories", "cover_colors", "back_cover_colors",
+			"source").
 		Where("id = ?", old.ID).
 		Where("title = ?", old.Title).
 		Where("author = ?", old.Author).
@@ -216,6 +226,8 @@ func (r *BookRepository) Swap(ctx context.Context, old, next *book.Book) (bool, 
 		Where("NULLIF(format, '') IS NOT DISTINCT FROM ?", nullableString(old.Format)).
 		Where("NULLIF(back_cover_url, '') IS NOT DISTINCT FROM ?", nullableString(old.BackCoverURL)).
 		Where("categories IS NOT DISTINCT FROM ?", pgdialect.Array(emptyToNil(old.Categories))).
+		Where("cover_colors IS NOT DISTINCT FROM ?", pgdialect.Array(emptyToNil(old.CoverColors))).
+		Where("back_cover_colors IS NOT DISTINCT FROM ?", pgdialect.Array(emptyToNil(old.BackCoverColors))).
 		Where("source = ?", old.Source).
 		Exec(ctx)
 	if err != nil {
@@ -236,9 +248,9 @@ func (r *BookRepository) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// emptyToNil keeps an empty category list indistinguishable from no list
-// at all, so Swap's compare-and-swap doesn't fail on a row that was
-// written as NULL and read back as an empty slice.
+// emptyToNil keeps an empty text[] indistinguishable from no array at
+// all, so Swap's compare-and-swap doesn't fail on a row that was written
+// as NULL and read back as an empty slice.
 func emptyToNil(c []string) []string {
 	if len(c) == 0 {
 		return nil
