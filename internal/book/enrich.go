@@ -1,5 +1,7 @@
 package book
 
+import "slices"
+
 // Enrich merges a lookup result (found) into the stored, shared row for the
 // same ISBN (stored), so that one user's scan improves the book for every
 // user who owns it. It returns the merged book and whether anything changed.
@@ -40,6 +42,11 @@ func Enrich(stored, found Book) (Book, bool) {
 	str(&merged.CoverURL, found.CoverURL)
 	str(&merged.Language, found.Language)
 	num(&merged.Pages, found.Pages)
+	str(&merged.Format, found.Format)
+	str(&merged.BackCoverURL, found.BackCoverURL)
+	if len(found.Categories) > 0 && (replace || len(merged.Categories) == 0) {
+		merged.Categories = slices.Clone(found.Categories)
+	}
 	if replace {
 		merged.Source = found.Source
 	}
@@ -51,12 +58,21 @@ func Enrich(stored, found Book) (Book, bool) {
 func sameMetadata(a, b Book) bool {
 	return a.Title == b.Title && a.Author == b.Author && a.Publisher == b.Publisher &&
 		a.Year == b.Year && a.CoverURL == b.CoverURL && a.Language == b.Language &&
-		a.Pages == b.Pages && a.Source == b.Source
+		a.Pages == b.Pages && a.Format == b.Format && a.BackCoverURL == b.BackCoverURL &&
+		slices.Equal(a.Categories, b.Categories) && a.Source == b.Source
 }
 
 // Incomplete reports whether a lookup could still improve b: it was typed
 // in by hand, or lacks a field providers may know (cover, publisher, ...).
+//
+// Format is in this list even though only the Norwegian booksellers report
+// it, because rescanning is the one way a book saved before we asked for
+// bindings gets its height. The cost of being wrong is small: a rescan is
+// something the user chose to do, and the lookup behind it is normally a
+// cache hit. BackCoverURL and Categories are deliberately left out — they
+// feed work that doesn't exist yet, and are not worth a lookup of their
+// own.
 func (b Book) Incomplete() bool {
 	return b.Source == "manual" || b.Title == "" || b.Author == "" || b.Publisher == "" ||
-		b.Year == 0 || b.CoverURL == "" || b.Language == "" || b.Pages == 0
+		b.Year == 0 || b.CoverURL == "" || b.Language == "" || b.Pages == 0 || b.Format == ""
 }

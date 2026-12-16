@@ -27,7 +27,27 @@ type Item struct {
 	Status   string
 	Notes    string
 	Location string
-	Book     book.Book
+	// ShelfID is the physical shelf the book stands on, or "" when it
+	// hasn't been placed on one.
+	ShelfID string
+	Book    book.Book
+}
+
+// ShelfView is one physical shelf with the books standing on it, ordered
+// left to right.
+type ShelfView struct {
+	ID       string
+	Name     string
+	Position int
+	Items    []Item
+}
+
+// Board is everything the shelves page shows: the user's shelves, top to
+// bottom, plus the books they own that aren't on any shelf yet.
+type Board struct {
+	Shelves []ShelfView
+	// Unplaced holds the owned-but-not-placed books, newest added first.
+	Unplaced []Item
 }
 
 // Profile is a user's local profile mirror.
@@ -117,7 +137,18 @@ type EntryUpdate struct {
 const (
 	MaxNotesLen    = 2000
 	MaxLocationLen = 200
+	MaxShelfName   = 60
+	MaxCategoryLen = 100
 )
+
+// MaxCategories caps how many subject labels one book carries. The shared
+// books row is written from form input on the save path, so this bounds
+// what one user can put there for everyone.
+const MaxCategories = 12
+
+// MaxShelves caps how many shelves one user can create. It only exists to
+// stop a runaway client from filling the table; no real home has this many.
+const MaxShelves = 200
 
 // MaxImportItems caps how many items one Import takes.
 const MaxImportItems = 5000
@@ -134,6 +165,15 @@ var (
 	ErrNotesTooLong    = errors.New("shelf: notes too long")
 	ErrLocationTooLong = errors.New("shelf: location too long")
 	ErrTooManyItems    = errors.New("shelf: too many items")
+
+	// Shelf (the physical kind) errors.
+	ErrShelfNameRequired = errors.New("shelf: shelf name is required")
+	ErrShelfNameTooLong  = errors.New("shelf: shelf name too long")
+	ErrDuplicateShelf    = errors.New("shelf: a shelf with that name already exists")
+	ErrTooManyShelves    = errors.New("shelf: too many shelves")
+	// ErrNotOnShelf means the book isn't placed on any shelf, so there is
+	// nothing to move it along.
+	ErrNotOnShelf = errors.New("shelf: book is not on a shelf")
 )
 
 // Stats describes a user's whole library at a glance — the counts the front

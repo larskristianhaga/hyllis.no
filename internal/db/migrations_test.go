@@ -45,7 +45,7 @@ func TestMigrationsUpAndDown(t *testing.T) {
 		t.Error("expected pg_trgm extension to be enabled after up migrations")
 	}
 
-	for _, table := range []string{"users", "books", "library_entries"} {
+	for _, table := range []string{"users", "books", "library_entries", "shelves"} {
 		var exists bool
 		if err := pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = ?)`, table).Scan(&exists); err != nil {
 			t.Fatalf("check table %s: %v", table, err)
@@ -57,7 +57,7 @@ func TestMigrationsUpAndDown(t *testing.T) {
 
 	// Every table in public must have RLS on, or Supabase exposes it to the
 	// anon key via its REST API.
-	for _, table := range []string{"users", "books", "library_entries", "bun_migrations", "bun_migration_locks"} {
+	for _, table := range []string{"users", "books", "library_entries", "shelves", "bun_migrations", "bun_migration_locks"} {
 		var rls bool
 		if err := pool.QueryRowContext(ctx, `SELECT relrowsecurity FROM pg_class WHERE oid = ?::regclass`, table).Scan(&rls); err != nil {
 			t.Fatalf("check rls on %s: %v", table, err)
@@ -71,7 +71,7 @@ func TestMigrationsUpAndDown(t *testing.T) {
 		t.Fatalf("apply down migrations: %v", err)
 	}
 
-	for _, table := range []string{"users", "books", "library_entries"} {
+	for _, table := range []string{"users", "books", "library_entries", "shelves"} {
 		var exists bool
 		if err := pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = ?)`, table).Scan(&exists); err != nil {
 			t.Fatalf("check table %s: %v", table, err)

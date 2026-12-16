@@ -55,6 +55,13 @@ func New(addr string, render *web.Renderer, shelfSvc *shelf.Service, lookupAPI L
 	mux.Handle("POST /books/confirm", requireAuth(http.HandlerFunc(h.confirmSubmit)))
 	mux.Handle("PATCH /books/{id}", requireAuth(http.HandlerFunc(h.bookUpdate)))
 	mux.Handle("DELETE /books/{id}", requireAuth(http.HandlerFunc(h.bookDelete)))
+	mux.Handle("GET /shelves", requireAuth(http.HandlerFunc(h.shelvesPage)))
+	mux.Handle("POST /shelves", requireAuth(http.HandlerFunc(h.shelfCreate)))
+	mux.Handle("PATCH /shelves/{id}", requireAuth(http.HandlerFunc(h.shelfRename)))
+	mux.Handle("DELETE /shelves/{id}", requireAuth(http.HandlerFunc(h.shelfDelete)))
+	mux.Handle("POST /shelves/{id}/books", requireAuth(http.HandlerFunc(h.shelfPlace)))
+	mux.Handle("DELETE /shelves/{id}/books/{entryId}", requireAuth(http.HandlerFunc(h.shelfRemove)))
+	mux.Handle("POST /shelves/{id}/books/{entryId}/move", requireAuth(http.HandlerFunc(h.shelfMove)))
 	mux.Handle("GET /library/export.csv", requireAuth(http.HandlerFunc(h.libraryExport)))
 	mux.Handle("POST /library/import", requireAuth(http.HandlerFunc(h.libraryImport)))
 

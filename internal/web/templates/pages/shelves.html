@@ -1,0 +1,18 @@
+{{define "page"}}
+<section class="shelves">
+  <h1>Bokhyller</h1>
+  <p class="shelves__intro">
+    En hylle er bare en rekkefølge. Fyll den til den ser full ut, og lag en ny
+    når det er nok — appen trenger ikke å vite hvor lang hylla er.
+  </p>
+  <p class="shelves__note">
+    Tykkelsen på hver rygg er regnet ut fra sidetallet, og høyden kommer fra
+    innbindingen der en kilde kjenner den – en pocket står lavere enn en
+    innbundet. Bøker ingen kilde har innbinding for får en standardhøyde, så
+    et flatt parti betyr som regel at vi ikke vet, ikke at bøkene er like.
+  </p>
+  <div id="shelves-board">
+    {{template "shelves-board" .}}
+  </div>
+</section>
+{{end}}

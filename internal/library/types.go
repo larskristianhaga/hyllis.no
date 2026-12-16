@@ -25,12 +25,33 @@ func ValidStatus(s string) bool {
 
 // Entry is the shared domain representation of a book in a user's library.
 // An empty Status is treated as StatusUnread by the repositories.
+//
+// ShelfID is the physical shelf the book has been placed on, or "" when the
+// user owns it but hasn't placed it anywhere; SortIndex is its position on
+// that shelf, left to right, and is meaningless while ShelfID is empty.
+// Location is the older free-text "plassering" note and is independent of
+// both — placing a book on a shelf never rewrites it.
 type Entry struct {
-	ID       string
-	UserID   string
-	BookID   string
-	AddedAt  time.Time
-	Status   string
-	Notes    string
-	Location string
+	ID        string
+	UserID    string
+	BookID    string
+	AddedAt   time.Time
+	Status    string
+	Notes     string
+	Location  string
+	ShelfID   string
+	SortIndex int
+}
+
+// Shelf is one physical shelf in a user's home: a named, ordered row of
+// books. It deliberately carries no width or height — a shelf is full when
+// the user says it is, so there is nothing to measure (decided with the
+// user 2026-12-15). Position orders a user's shelves relative to each
+// other, top to bottom.
+type Shelf struct {
+	ID        string
+	UserID    string
+	Name      string
+	Position  int
+	CreatedAt time.Time
 }

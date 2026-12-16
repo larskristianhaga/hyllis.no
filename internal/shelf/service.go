@@ -19,13 +19,14 @@ import (
 type Service struct {
 	books   book.Repository
 	library library.Repository
+	shelves library.ShelfRepository
 	users   user.Repository
 	log     *slog.Logger
 }
 
 // NewService builds a Service.
-func NewService(books book.Repository, lib library.Repository, users user.Repository, log *slog.Logger) *Service {
-	return &Service{books: books, library: lib, users: users, log: log}
+func NewService(books book.Repository, lib library.Repository, shelves library.ShelfRepository, users user.Repository, log *slog.Logger) *Service {
+	return &Service{books: books, library: lib, shelves: shelves, users: users, log: log}
 }
 
 // --- profile ---------------------------------------------------------
@@ -207,8 +208,6 @@ func (s *Service) Delete(ctx context.Context, userID, entryID string) error {
 	return notFound(s.library.Delete(ctx, row.Entry.ID))
 }
 
-// --- domain logic ------------------------------------------------------
-
 // libraryRow pairs a library entry with the (shared) book it points at.
 type libraryRow struct {
 	Book  *book.Book
@@ -226,9 +225,216 @@ func (row libraryRow) item() Item {
 		Status:   status,
 		Notes:    row.Entry.Notes,
 		Location: row.Entry.Location,
+		ShelfID:  row.Entry.ShelfID,
 		Book:     *row.Book,
 	}
 }
+
+// --- physical shelves --------------------------------------------------
+
+// Shelves returns userID's shelves with the books standing on each, plus
+// the books they own but haven't placed anywhere.
+//
+// A book whose shelf_id points at a shelf that no longer exists counts as
+// unplaced, so deleting a shelf can never hide a book: Postgres clears the
+// reference itself (ON DELETE SET NULL), but the in-memory repository used
+// for local development doesn't, and either way a book you own has to show
+// up on this page somewhere.
+func (s *Service) Shelves(ctx context.Context, userID string) (*Board, error) {
+	shelves, err := s.shelves.ListByUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.userRows(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	board := &Board{Shelves: make([]ShelfView, 0, len(shelves))}
+	at := make(map[string]int, len(shelves))
+	for _, sh := range shelves {
+		at[sh.ID] = len(board.Shelves)
+		board.Shelves = append(board.Shelves, ShelfView{ID: sh.ID, Name: sh.Name, Position: sh.Position})
+	}
+
+	// userRows is newest-added-first, which is the order Unplaced wants;
+	// the shelves re-sort their own books by SortIndex below.
+	for _, row := range rows {
+		i, ok := at[row.Entry.ShelfID]
+		if !ok {
+			board.Unplaced = append(board.Unplaced, row.item())
+			continue
+		}
+		board.Shelves[i].Items = append(board.Shelves[i].Items, row.item())
+	}
+	for i := range board.Shelves {
+		sortByPlacement(board.Shelves[i].Items, rows)
+	}
+	return board, nil
+}
+
+// sortByPlacement orders one shelf's books left to right by their
+// SortIndex, falling back to the entry id so the order is stable even if
+// two books somehow share an index.
+func sortByPlacement(items []Item, rows []libraryRow) {
+	index := make(map[string]int, len(rows))
+	for _, row := range rows {
+		index[row.Entry.ID] = row.Entry.SortIndex
+	}
+	slices.SortFunc(items, func(a, b Item) int {
+		if d := index[a.ID] - index[b.ID]; d != 0 {
+			return d
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+}
+
+// CreateShelf adds an empty shelf at the bottom of userID's shelves.
+func (s *Service) CreateShelf(ctx context.Context, userID, name string) (*ShelfView, error) {
+	name, err := validShelfName(name)
+	if err != nil {
+		return nil, err
+	}
+	existing, err := s.shelves.ListByUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if len(existing) >= MaxShelves {
+		return nil, ErrTooManyShelves
+	}
+
+	position := 0
+	if n := len(existing); n > 0 {
+		position = existing[n-1].Position + 1
+	}
+	sh := &library.Shelf{UserID: userID, Name: name, Position: position}
+	if err := s.shelves.Create(ctx, sh); err != nil {
+		if errors.Is(err, library.ErrDuplicateShelf) {
+			return nil, ErrDuplicateShelf
+		}
+		return nil, err
+	}
+	return &ShelfView{ID: sh.ID, Name: sh.Name, Position: sh.Position}, nil
+}
+
+// RenameShelf renames userID's shelf.
+func (s *Service) RenameShelf(ctx context.Context, userID, shelfID, name string) (*ShelfView, error) {
+	name, err := validShelfName(name)
+	if err != nil {
+		return nil, err
+	}
+	sh, err := s.ownedShelf(ctx, userID, shelfID)
+	if err != nil {
+		return nil, err
+	}
+	sh.Name = name
+	if err := s.shelves.Update(ctx, sh); err != nil {
+		if errors.Is(err, library.ErrDuplicateShelf) {
+			return nil, ErrDuplicateShelf
+		}
+		return nil, notFound(err)
+	}
+	return &ShelfView{ID: sh.ID, Name: sh.Name, Position: sh.Position}, nil
+}
+
+// DeleteShelf removes userID's shelf. The books on it stay in the library
+// and become unplaced — a shelf is a way to arrange books, never a
+// container that owns them.
+func (s *Service) DeleteShelf(ctx context.Context, userID, shelfID string) error {
+	sh, err := s.ownedShelf(ctx, userID, shelfID)
+	if err != nil {
+		return err
+	}
+	return notFound(s.shelves.Delete(ctx, sh.ID))
+}
+
+// Place puts userID's entry at the far right of shelfID, taking it off
+// whatever shelf it was on. An empty shelfID just takes it off its shelf.
+func (s *Service) Place(ctx context.Context, userID, shelfID, entryID string) error {
+	if _, err := s.ownedRow(ctx, userID, entryID); err != nil {
+		return notFound(err)
+	}
+	if shelfID == "" {
+		return s.library.Place(ctx, userID, "", []string{entryID})
+	}
+	order, err := s.shelfOrder(ctx, userID, shelfID)
+	if err != nil {
+		return err
+	}
+	order = append(slices.DeleteFunc(order, func(id string) bool { return id == entryID }), entryID)
+	return s.library.Place(ctx, userID, shelfID, order)
+}
+
+// Shift moves userID's entry one step left (delta -1) or right (delta +1)
+// along its shelf. Moving past either end does nothing.
+func (s *Service) Shift(ctx context.Context, userID, entryID string, delta int) error {
+	row, err := s.ownedRow(ctx, userID, entryID)
+	if err != nil {
+		return notFound(err)
+	}
+	if row.Entry.ShelfID == "" {
+		return ErrNotOnShelf
+	}
+	order, err := s.shelfOrder(ctx, userID, row.Entry.ShelfID)
+	if err != nil {
+		return err
+	}
+	from := slices.Index(order, entryID)
+	to := from + delta
+	if from < 0 || to < 0 || to >= len(order) {
+		return nil
+	}
+	order[from], order[to] = order[to], order[from]
+	return s.library.Place(ctx, userID, row.Entry.ShelfID, order)
+}
+
+// shelfOrder returns the entry ids currently on shelfID, left to right. It
+// goes through Shelves so the ordering rules live in exactly one place.
+func (s *Service) shelfOrder(ctx context.Context, userID, shelfID string) ([]string, error) {
+	board, err := s.Shelves(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	for _, sh := range board.Shelves {
+		if sh.ID != shelfID {
+			continue
+		}
+		ids := make([]string, 0, len(sh.Items))
+		for _, it := range sh.Items {
+			ids = append(ids, it.ID)
+		}
+		return ids, nil
+	}
+	return nil, ErrNotFound
+}
+
+// ownedShelf resolves a shelf id into its row, returning ErrNotFound if it
+// doesn't exist or isn't userID's — the two are indistinguishable on
+// purpose, as for entries.
+func (s *Service) ownedShelf(ctx context.Context, userID, shelfID string) (*library.Shelf, error) {
+	sh, err := s.shelves.GetByID(ctx, shelfID)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	if sh.UserID != userID {
+		return nil, ErrNotFound
+	}
+	return sh, nil
+}
+
+// validShelfName trims and checks a shelf name.
+func validShelfName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "":
+		return "", ErrShelfNameRequired
+	case utf8.RuneCountInString(name) > MaxShelfName:
+		return "", ErrShelfNameTooLong
+	}
+	return name, nil
+}
+
+// --- domain logic ------------------------------------------------------
 
 // notFound maps the repositories' not-found errors to ErrNotFound.
 func notFound(err error) error {
@@ -247,7 +453,10 @@ func validateAdd(req *AddRequest) error {
 	b.Author = strings.TrimSpace(b.Author)
 	b.Publisher = strings.TrimSpace(b.Publisher)
 	b.CoverURL = strings.TrimSpace(b.CoverURL)
+	b.BackCoverURL = strings.TrimSpace(b.BackCoverURL)
 	b.Language = strings.TrimSpace(b.Language)
+	b.Format = strings.TrimSpace(b.Format)
+	b.Categories = cleanCategories(b.Categories)
 	if b.Source == "" {
 		b.Source = "manual"
 	}
@@ -263,6 +472,8 @@ func validateAdd(req *AddRequest) error {
 		return ErrInvalidBook
 	case !validSource(b.Source):
 		return ErrInvalidBook
+	case !book.ValidFormat(b.Format):
+		return ErrInvalidBook
 	case !library.ValidStatus(req.Status):
 		return ErrInvalidStatus
 	case utf8.RuneCountInString(req.Notes) > MaxNotesLen:
@@ -271,6 +482,34 @@ func validateAdd(req *AddRequest) error {
 		return ErrLocationTooLong
 	}
 	return nil
+}
+
+// cleanCategories trims, drops blanks and duplicates, and bounds both the
+// number of labels and their length — this runs on the save path, where
+// the values come from a form rather than from a provider.
+func cleanCategories(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(in), MaxCategories))
+	seen := make(map[string]bool, len(in))
+	for _, c := range in {
+		c = strings.TrimSpace(c)
+		if c == "" || seen[c] {
+			continue
+		}
+		if utf8.RuneCountInString(c) > MaxCategoryLen {
+			c = string([]rune(c)[:MaxCategoryLen])
+		}
+		seen[c] = true
+		if out = append(out, c); len(out) == MaxCategories {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // validSource mirrors the check constraint on books.source (migrations

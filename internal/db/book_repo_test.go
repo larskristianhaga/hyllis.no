@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/larskristianhaga/hyllis.no/internal/book"
@@ -174,5 +175,68 @@ func TestBookRepository_Swap(t *testing.T) {
 	got, err := repo.GetByID(ctx, b.ID)
 	if err != nil || got.CoverURL != "https://c/x.jpg" || got.Pages != 120 || got.Publisher != "" {
 		t.Fatalf("after swaps = %+v, %v", got, err)
+	}
+}
+
+// The shelf fields: a text[] column and two optional strings, through
+// create, read, update and the compare-and-swap Enrich relies on.
+func TestBookRepository_ShelfFieldsRoundTrip(t *testing.T) {
+	tx := withTx(t)
+	repo := NewBookRepository(tx)
+	ctx := context.Background()
+
+	b := &book.Book{
+		ISBN: "9780000000050", Title: "Rødstrupe", Author: "Jo Nesbø", Source: "ark",
+		Format: book.FormatPocket, BackCoverURL: "https://example.com/backcover.jpg",
+		Categories: []string{"Skjønnlitteratur", "Krimbøker og spenning"},
+	}
+	if err := repo.Create(ctx, b); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	got, err := repo.GetByISBN(ctx, b.ISBN)
+	if err != nil {
+		t.Fatalf("GetByISBN: %v", err)
+	}
+	if got.Format != book.FormatPocket || got.BackCoverURL != b.BackCoverURL {
+		t.Errorf("format/back cover = %q/%q", got.Format, got.BackCoverURL)
+	}
+	if !slices.Equal(got.Categories, b.Categories) {
+		t.Errorf("Categories = %v, want %v", got.Categories, b.Categories)
+	}
+
+	// A book with none of them reads back empty, not as an empty array
+	// that would then differ from what Swap compares against.
+	bare := &book.Book{ISBN: "9780000000051", Title: "Uten", Author: "A", Source: "manual"}
+	if err := repo.Create(ctx, bare); err != nil {
+		t.Fatalf("Create bare: %v", err)
+	}
+	stored, err := repo.GetByISBN(ctx, bare.ISBN)
+	if err != nil {
+		t.Fatalf("GetByISBN bare: %v", err)
+	}
+	if stored.Format != "" || stored.BackCoverURL != "" || len(stored.Categories) != 0 {
+		t.Fatalf("a book with no shelf fields read back as %+v", stored)
+	}
+
+	// Swap from nothing to something, which is the Enrich path.
+	next := *stored
+	next.Format = book.FormatInnbundet
+	next.Categories = []string{"Sakprosa"}
+	swapped, err := repo.Swap(ctx, stored, &next)
+	if err != nil || !swapped {
+		t.Fatalf("Swap onto empty fields = %v, %v", swapped, err)
+	}
+	after, _ := repo.GetByISBN(ctx, bare.ISBN)
+	if after.Format != book.FormatInnbundet || !slices.Equal(after.Categories, []string{"Sakprosa"}) {
+		t.Fatalf("after Swap = %+v", after)
+	}
+
+	// And a stale compare-and-swap still loses: `stored` no longer matches
+	// the row, categories included.
+	again := *stored
+	again.Format = book.FormatHeftet
+	if swapped, err := repo.Swap(ctx, stored, &again); err != nil || swapped {
+		t.Errorf("stale Swap = %v, %v; want false", swapped, err)
 	}
 }

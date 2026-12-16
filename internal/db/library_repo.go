@@ -36,6 +36,10 @@ type entryModel struct {
 	Status   string       `bun:"status,nullzero,default:'unread'"`
 	Notes    *string      `bun:"notes"`
 	Location *string      `bun:"location"`
+	// ShelfID is NULL for a book the user owns but hasn't placed on a
+	// shelf, which is why it's a pointer (see migration 000015).
+	ShelfID   *string `bun:"shelf_id"`
+	SortIndex int     `bun:"sort_index"`
 }
 
 func toEntry(m *entryModel) *library.Entry {
@@ -54,17 +58,23 @@ func toEntry(m *entryModel) *library.Entry {
 	if m.Location != nil {
 		e.Location = *m.Location
 	}
+	if m.ShelfID != nil {
+		e.ShelfID = *m.ShelfID
+	}
+	e.SortIndex = m.SortIndex
 	return e
 }
 
 func fromEntry(e *library.Entry) *entryModel {
 	return &entryModel{
-		ID:       e.ID,
-		UserID:   e.UserID,
-		BookID:   e.BookID,
-		Status:   e.Status,
-		Notes:    nullableString(e.Notes),
-		Location: nullableString(e.Location),
+		ID:        e.ID,
+		UserID:    e.UserID,
+		BookID:    e.BookID,
+		Status:    e.Status,
+		Notes:     nullableString(e.Notes),
+		Location:  nullableString(e.Location),
+		ShelfID:   nullableString(e.ShelfID),
+		SortIndex: e.SortIndex,
 	}
 }
 
@@ -144,6 +154,33 @@ func (r *LibraryRepository) Delete(ctx context.Context, id string) error {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return library.ErrNotFound
+	}
+	return nil
+}
+
+// Place implements library.Repository.Place. It runs every row's update in
+// one transaction so a reorder is all-or-nothing, and scopes each update to
+// user_id so an entry id belonging to someone else is silently skipped
+// rather than moved.
+func (r *LibraryRepository) Place(ctx context.Context, userID, shelfID string, entryIDs []string) error {
+	if len(entryIDs) == 0 {
+		return nil
+	}
+	err := r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		for i, id := range entryIDs {
+			_, err := tx.NewUpdate().Model((*entryModel)(nil)).
+				Set("shelf_id = ?", nullableString(shelfID)).
+				Set("sort_index = ?", i).
+				Where("id = ? AND user_id = ?", id, userID).
+				Exec(ctx)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("db: place library entries: %w", err)
 	}
 	return nil
 }

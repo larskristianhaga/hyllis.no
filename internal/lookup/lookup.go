@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -362,11 +363,13 @@ func mergeHits(states []providerState, books []*book.Book) *book.Book {
 	return out
 }
 
-// missingFields counts the fields of b that are still empty.
+// missingFields counts the core fields of b that are still empty — the
+// ones that decide whether the answer may be cached for good. See
+// bookField.core.
 func missingFields(b *book.Book) int {
 	n := 0
 	for _, f := range bookFields {
-		if f.empty(b) {
+		if f.core && f.empty(b) {
 			n++
 		}
 	}
@@ -375,20 +378,32 @@ func missingFields(b *book.Book) int {
 
 // bookField is one mergeable metadata field. name is its JSON name, used as
 // the key in Book.Sources.
+//
+// core marks the fields that decide whether an answer counts as complete
+// (see missingFields), i.e. whether it may be cached for good. The fields
+// only the Norwegian booksellers report — binding, back cover, categories
+// — are not core: requiring them would keep almost every book, and every
+// foreign book for ever, out of the permanent cache, to re-resolve nine
+// providers for something eight of them have never heard of. They are
+// still merged, so a lower-priority source that has them fills them in.
 type bookField struct {
 	name  string
+	core  bool
 	empty func(*book.Book) bool
 	copy  func(dst, src *book.Book)
 }
 
 var bookFields = []bookField{
-	{"title", func(b *book.Book) bool { return b.Title == "" }, func(d, s *book.Book) { d.Title = s.Title }},
-	{"author", func(b *book.Book) bool { return b.Author == "" }, func(d, s *book.Book) { d.Author = s.Author }},
-	{"publisher", func(b *book.Book) bool { return b.Publisher == "" }, func(d, s *book.Book) { d.Publisher = s.Publisher }},
-	{"year", func(b *book.Book) bool { return b.Year == 0 }, func(d, s *book.Book) { d.Year = s.Year }},
-	{"cover_url", func(b *book.Book) bool { return b.CoverURL == "" }, func(d, s *book.Book) { d.CoverURL = s.CoverURL }},
-	{"language", func(b *book.Book) bool { return b.Language == "" }, func(d, s *book.Book) { d.Language = s.Language }},
-	{"pages", func(b *book.Book) bool { return b.Pages == 0 }, func(d, s *book.Book) { d.Pages = s.Pages }},
+	{"title", true, func(b *book.Book) bool { return b.Title == "" }, func(d, s *book.Book) { d.Title = s.Title }},
+	{"author", true, func(b *book.Book) bool { return b.Author == "" }, func(d, s *book.Book) { d.Author = s.Author }},
+	{"publisher", true, func(b *book.Book) bool { return b.Publisher == "" }, func(d, s *book.Book) { d.Publisher = s.Publisher }},
+	{"year", true, func(b *book.Book) bool { return b.Year == 0 }, func(d, s *book.Book) { d.Year = s.Year }},
+	{"cover_url", true, func(b *book.Book) bool { return b.CoverURL == "" }, func(d, s *book.Book) { d.CoverURL = s.CoverURL }},
+	{"language", true, func(b *book.Book) bool { return b.Language == "" }, func(d, s *book.Book) { d.Language = s.Language }},
+	{"pages", true, func(b *book.Book) bool { return b.Pages == 0 }, func(d, s *book.Book) { d.Pages = s.Pages }},
+	{"format", false, func(b *book.Book) bool { return b.Format == "" }, func(d, s *book.Book) { d.Format = s.Format }},
+	{"back_cover_url", false, func(b *book.Book) bool { return b.BackCoverURL == "" }, func(d, s *book.Book) { d.BackCoverURL = s.BackCoverURL }},
+	{"categories", false, func(b *book.Book) bool { return len(b.Categories) == 0 }, func(d, s *book.Book) { d.Categories = slices.Clone(s.Categories) }},
 }
 
 // finish caches and returns the merged answer. A complete answer (certain

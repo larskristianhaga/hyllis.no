@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
 
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 )
@@ -30,17 +31,22 @@ func NewBookRepository(db dbtx) *BookRepository {
 type bookModel struct {
 	bun.BaseModel `bun:"table:books"`
 
-	ID        string       `bun:"id,pk,nullzero,default:gen_random_uuid()"`
-	ISBN      string       `bun:"isbn"`
-	Title     string       `bun:"title"`
-	Author    string       `bun:"author"`
-	Publisher *string      `bun:"publisher"`
-	Year      *int         `bun:"year"`
-	CoverURL  *string      `bun:"cover_url"`
-	Language  *string      `bun:"language"`
-	Pages     *int         `bun:"pages"`
-	Source    string       `bun:"source"`
-	CreatedAt sql.NullTime `bun:"created_at,nullzero,default:now()"`
+	ID        string  `bun:"id,pk,nullzero,default:gen_random_uuid()"`
+	ISBN      string  `bun:"isbn"`
+	Title     string  `bun:"title"`
+	Author    string  `bun:"author"`
+	Publisher *string `bun:"publisher"`
+	Year      *int    `bun:"year"`
+	CoverURL  *string `bun:"cover_url"`
+	Language  *string `bun:"language"`
+	Pages     *int    `bun:"pages"`
+	Format    *string `bun:"format"`
+	BackCover *string `bun:"back_cover_url"`
+	// Categories is a Postgres text[]; the array tag is what makes Bun
+	// write and read it as one.
+	Categories []string     `bun:"categories,array"`
+	Source     string       `bun:"source"`
+	CreatedAt  sql.NullTime `bun:"created_at,nullzero,default:now()"`
 }
 
 func toBook(m *bookModel) *book.Book {
@@ -66,6 +72,13 @@ func toBook(m *bookModel) *book.Book {
 	if m.Pages != nil {
 		b.Pages = *m.Pages
 	}
+	if m.Format != nil {
+		b.Format = *m.Format
+	}
+	if m.BackCover != nil {
+		b.BackCoverURL = *m.BackCover
+	}
+	b.Categories = m.Categories
 	if m.CreatedAt.Valid {
 		b.CreatedAt = m.CreatedAt.Time
 	}
@@ -74,16 +87,19 @@ func toBook(m *bookModel) *book.Book {
 
 func fromBook(b *book.Book) *bookModel {
 	return &bookModel{
-		ID:        b.ID,
-		ISBN:      b.ISBN,
-		Title:     b.Title,
-		Author:    b.Author,
-		Publisher: nullableString(b.Publisher),
-		Year:      nullableInt(b.Year),
-		CoverURL:  nullableString(b.CoverURL),
-		Language:  nullableString(b.Language),
-		Pages:     nullableInt(b.Pages),
-		Source:    b.Source,
+		ID:         b.ID,
+		ISBN:       b.ISBN,
+		Title:      b.Title,
+		Author:     b.Author,
+		Publisher:  nullableString(b.Publisher),
+		Year:       nullableInt(b.Year),
+		CoverURL:   nullableString(b.CoverURL),
+		Language:   nullableString(b.Language),
+		Pages:      nullableInt(b.Pages),
+		Format:     nullableString(b.Format),
+		BackCover:  nullableString(b.BackCoverURL),
+		Categories: b.Categories,
+		Source:     b.Source,
 	}
 }
 
@@ -187,7 +203,8 @@ func (r *BookRepository) Swap(ctx context.Context, old, next *book.Book) (bool, 
 	m := fromBook(next)
 	res, err := r.db.NewUpdate().
 		Model(m).
-		Column("title", "author", "publisher", "year", "cover_url", "language", "pages", "source").
+		Column("title", "author", "publisher", "year", "cover_url", "language", "pages",
+			"format", "back_cover_url", "categories", "source").
 		Where("id = ?", old.ID).
 		Where("title = ?", old.Title).
 		Where("author = ?", old.Author).
@@ -196,6 +213,9 @@ func (r *BookRepository) Swap(ctx context.Context, old, next *book.Book) (bool, 
 		Where("NULLIF(cover_url, '') IS NOT DISTINCT FROM ?", nullableString(old.CoverURL)).
 		Where("NULLIF(language, '') IS NOT DISTINCT FROM ?", nullableString(old.Language)).
 		Where("pages IS NOT DISTINCT FROM ?", nullableInt(old.Pages)).
+		Where("NULLIF(format, '') IS NOT DISTINCT FROM ?", nullableString(old.Format)).
+		Where("NULLIF(back_cover_url, '') IS NOT DISTINCT FROM ?", nullableString(old.BackCoverURL)).
+		Where("categories IS NOT DISTINCT FROM ?", pgdialect.Array(emptyToNil(old.Categories))).
 		Where("source = ?", old.Source).
 		Exec(ctx)
 	if err != nil {
@@ -214,6 +234,16 @@ func (r *BookRepository) Delete(ctx context.Context, id string) error {
 		return book.ErrNotFound
 	}
 	return nil
+}
+
+// emptyToNil keeps an empty category list indistinguishable from no list
+// at all, so Swap's compare-and-swap doesn't fail on a row that was
+// written as NULL and read back as an empty slice.
+func emptyToNil(c []string) []string {
+	if len(c) == 0 {
+		return nil
+	}
+	return c
 }
 
 var _ book.Repository = (*BookRepository)(nil)

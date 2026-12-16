@@ -78,7 +78,7 @@ func TestRedisCache_Miss_ThenSetClearsIt(t *testing.T) {
 	if _, err := cache.Get(ctx, "9780000000002"); !errors.Is(err, ErrCachedMiss) {
 		t.Fatalf("Get = %v, want ErrCachedMiss", err)
 	}
-	if ttl := srv.TTL("isbn:v3:miss:9780000000002"); ttl != time.Hour {
+	if ttl := srv.TTL("isbn:v4:miss:9780000000002"); ttl != time.Hour {
 		t.Fatalf("miss TTL = %v, want 1h", ttl)
 	}
 
@@ -88,7 +88,7 @@ func TestRedisCache_Miss_ThenSetClearsIt(t *testing.T) {
 	if b, err := cache.Get(ctx, "9780000000002"); err != nil || b.Title != "Ny bok" {
 		t.Fatalf("Get = %+v, %v; want the book", b, err)
 	}
-	if srv.Exists("isbn:v3:miss:9780000000002") {
+	if srv.Exists("isbn:v4:miss:9780000000002") {
 		t.Fatal("Set did not clear the miss marker")
 	}
 }
@@ -99,10 +99,10 @@ func TestRedisCache_Set_TTL(t *testing.T) {
 
 	_ = cache.Set(ctx, "1", &book.Book{Title: "a"}, 0)
 	_ = cache.Set(ctx, "2", &book.Book{Title: "b"}, 24*time.Hour)
-	if ttl := srv.TTL("isbn:v3:1"); ttl != 0 {
+	if ttl := srv.TTL("isbn:v4:1"); ttl != 0 {
 		t.Fatalf("TTL for permanent entry = %v, want none", ttl)
 	}
-	if ttl := srv.TTL("isbn:v3:2"); ttl != 24*time.Hour {
+	if ttl := srv.TTL("isbn:v4:2"); ttl != 24*time.Hour {
 		t.Fatalf("TTL for partial entry = %v, want 24h", ttl)
 	}
 }

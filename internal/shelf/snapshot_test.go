@@ -32,7 +32,7 @@ func seedEntry(t *testing.T, books book.Repository, lib library.Repository, user
 func TestSnapshotStats(t *testing.T) {
 	books := book.NewMemoryRepository(nil)
 	lib := library.NewMemoryRepository()
-	svc := shelf.NewService(books, lib, user.NewMemoryRepository(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc := shelf.NewService(books, lib, library.NewMemoryShelfRepository(), user.NewMemoryRepository(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	loc := time.FixedZone("CET", 1*60*60)
 	now := time.Date(2026, 12, 15, 23, 30, 0, 0, loc)
@@ -99,7 +99,7 @@ func TestSnapshotStats(t *testing.T) {
 func TestSnapshotTodayUsesCallersZone(t *testing.T) {
 	books := book.NewMemoryRepository(nil)
 	lib := library.NewMemoryRepository()
-	svc := shelf.NewService(books, lib, user.NewMemoryRepository(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc := shelf.NewService(books, lib, library.NewMemoryShelfRepository(), user.NewMemoryRepository(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	loc := time.FixedZone("CET", 1*60*60)
 	addedUTC := time.Date(2026, 12, 14, 23, 30, 0, 0, time.UTC) // 00:30 on the 15th in CET
