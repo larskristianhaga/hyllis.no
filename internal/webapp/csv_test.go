@@ -62,7 +62,7 @@ func TestParseImportCSV_MissingColumns(t *testing.T) {
 func TestCSVExportImportRoundTrip(t *testing.T) {
 	rows := []shelf.Item{{
 		Book:   book.Book{ISBN: "9780143127550", Title: "=cmd()", Author: "Å, Ø", Source: "nb", Year: 2001},
-		Status: library.StatusReading, Notes: "linje 1\nlinje 2", Location: "Stue",
+		Status: library.StatusReading, Notes: "linje 1\nlinje 2",
 		AddedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 	}}
 
@@ -80,7 +80,26 @@ func TestCSVExportImportRoundTrip(t *testing.T) {
 	}
 	r := got[0]
 	if r.Title != "=cmd()" || r.Author != "Å, Ø" || r.Year != 2001 ||
-		r.Status != library.StatusReading || r.Notes != "linje 1\nlinje 2" || r.Location != "Stue" {
+		r.Status != library.StatusReading || r.Notes != "linje 1\nlinje 2" {
 		t.Errorf("round-tripped record = %+v", r)
+	}
+}
+
+// An export written before the free-text placement was removed still has a
+// "location" column. It has to keep importing: the user's own backups are
+// the main thing this endpoint is for.
+func TestImportIgnoresTheOldLocationColumn(t *testing.T) {
+	old := "isbn,title,author,status,notes,location,added_at\n" +
+		"9780143127550,Sapiens,Harari,read,Fin bok,Stua hylle 2,2026-01-02T03:04:05Z\n"
+
+	got, skipped, err := parseImportCSV(strings.NewReader(old))
+	if err != nil {
+		t.Fatalf("parseImportCSV: %v", err)
+	}
+	if skipped != 0 || len(got) != 1 {
+		t.Fatalf("got %d records and %d skipped, want 1 and 0", len(got), skipped)
+	}
+	if got[0].Title != "Sapiens" || got[0].Notes != "Fin bok" || got[0].Status != library.StatusRead {
+		t.Errorf("record = %+v, want the known columns read and the placement dropped", got[0])
 	}
 }

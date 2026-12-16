@@ -29,13 +29,18 @@ func NewLibraryRepository(db dbtx) *LibraryRepository {
 type entryModel struct {
 	bun.BaseModel `bun:"table:library_entries"`
 
-	ID       string       `bun:"id,pk,nullzero,default:gen_random_uuid()"`
-	UserID   string       `bun:"user_id"`
-	BookID   string       `bun:"book_id"`
-	AddedAt  sql.NullTime `bun:"added_at,nullzero,default:now()"`
-	Status   string       `bun:"status,nullzero,default:'unread'"`
-	Notes    *string      `bun:"notes"`
-	Location *string      `bun:"location"`
+	ID      string       `bun:"id,pk,nullzero,default:gen_random_uuid()"`
+	UserID  string       `bun:"user_id"`
+	BookID  string       `bun:"book_id"`
+	AddedAt sql.NullTime `bun:"added_at,nullzero,default:now()"`
+	Status  string       `bun:"status,nullzero,default:'unread'"`
+	Notes   *string      `bun:"notes"`
+	// The library_entries.location column from migration 000004 is left out
+	// on purpose: the free-text placement it held was dropped from the app
+	// when real shelves arrived, and leaving it off the model means neither
+	// a read nor a write touches it, so whatever a user typed before stays
+	// where it is.
+
 	// ShelfID is NULL for a book the user owns but hasn't placed on a
 	// shelf, which is why it's a pointer (see migration 000015).
 	ShelfID   *string `bun:"shelf_id"`
@@ -55,9 +60,6 @@ func toEntry(m *entryModel) *library.Entry {
 	if m.Notes != nil {
 		e.Notes = *m.Notes
 	}
-	if m.Location != nil {
-		e.Location = *m.Location
-	}
 	if m.ShelfID != nil {
 		e.ShelfID = *m.ShelfID
 	}
@@ -72,7 +74,6 @@ func fromEntry(e *library.Entry) *entryModel {
 		BookID:    e.BookID,
 		Status:    e.Status,
 		Notes:     nullableString(e.Notes),
-		Location:  nullableString(e.Location),
 		ShelfID:   nullableString(e.ShelfID),
 		SortIndex: e.SortIndex,
 	}
@@ -137,7 +138,7 @@ func (r *LibraryRepository) Update(ctx context.Context, e *library.Entry) error 
 		e.Status = library.StatusUnread
 	}
 	m := fromEntry(e)
-	res, err := r.db.NewUpdate().Model(m).Column("status", "notes", "location").Where("id = ?", m.ID).Exec(ctx)
+	res, err := r.db.NewUpdate().Model(m).Column("status", "notes").Where("id = ?", m.ID).Exec(ctx)
 	if err != nil {
 		return fmt.Errorf("db: update library entry: %w", err)
 	}

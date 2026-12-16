@@ -11,9 +11,6 @@
     <option value="read"{{if eq .Status "read"}} selected{{end}}>Lest</option>
   </select>
 
-  <label for="entry-location">Plassering</label>
-  <input id="entry-location" name="location" maxlength="200" value="{{.Location}}" placeholder="F.eks. stua, hylle 2">
-
   <label for="entry-notes">Notat</label>
   <textarea id="entry-notes" name="notes" rows="4" maxlength="2000">{{.Notes}}</textarea>
 

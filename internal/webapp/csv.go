@@ -25,7 +25,7 @@ const (
 // accepts these names plus the Goodreads export's (see importAliases).
 var exportColumns = []string{
 	"isbn", "title", "author", "publisher", "year", "language", "pages",
-	"source", "status", "notes", "location", "added_at",
+	"source", "status", "notes", "added_at",
 }
 
 // importAliases maps each logical import field to the (lower-cased) header
@@ -41,8 +41,12 @@ var importAliases = map[string][]string{
 	"pages":     {"pages", "number of pages"},
 	"status":    {"status", "exclusive shelf"},
 	"notes":     {"notes", "private notes"},
-	"location":  {"location", "plassering"},
 }
+
+// A "location"/"plassering" column is deliberately absent: the free-text
+// placement was dropped from the app when real shelves arrived. An older
+// export that still carries the column imports fine — an unknown header is
+// simply ignored.
 
 // libraryExport backs GET /library/export.csv: the caller's whole library
 // as a UTF-8 CSV download.
@@ -84,7 +88,6 @@ func writeLibraryCSV(w io.Writer, items []shelf.Item) error {
 			b.Source,
 			it.Status,
 			csvSafe(it.Notes),
-			csvSafe(it.Location),
 			it.AddedAt.UTC().Format(time.RFC3339),
 		}
 		if err := cw.Write(record); err != nil {
@@ -134,7 +137,6 @@ type importRecord struct {
 	Pages     int
 	Status    string
 	Notes     string
-	Location  string
 }
 
 // libraryImport backs POST /library/import. It adds the books of an
@@ -178,9 +180,8 @@ func (h *handlers) libraryImport(w http.ResponseWriter, r *http.Request) {
 				Pages:     rec.Pages,
 				Source:    "manual",
 			},
-			Status:   rec.Status,
-			Notes:    rec.Notes,
-			Location: rec.Location,
+			Status: rec.Status,
+			Notes:  rec.Notes,
 		})
 	}
 
@@ -282,7 +283,6 @@ func parseImportCSV(r io.Reader) ([]importRecord, int, error) {
 			Pages:     pages,
 			Status:    importStatus(field(row, "status")),
 			Notes:     truncateRunes(csvUnsafe(field(row, "notes")), shelf.MaxNotesLen),
-			Location:  truncateRunes(csvUnsafe(field(row, "location")), shelf.MaxLocationLen),
 		})
 	}
 	return records, skipped, nil

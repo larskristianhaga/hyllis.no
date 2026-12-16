@@ -19,14 +19,13 @@ import (
 )
 
 // Item is one book in a user's library: the user's library entry (id,
-// added-at, reading status, notes, location) plus the shared book metadata
+// added-at, reading status, notes) plus the shared book metadata
 // it points at. ID is the library entry id, never the shared books.id.
 type Item struct {
-	ID       string
-	AddedAt  time.Time
-	Status   string
-	Notes    string
-	Location string
+	ID      string
+	AddedAt time.Time
+	Status  string
+	Notes   string
 	// ShelfID is the physical shelf the book stands on, or "" when it
 	// hasn't been placed on one.
 	ShelfID string
@@ -111,13 +110,12 @@ type Page struct {
 }
 
 // AddRequest is a book (from a lookup, the manual-entry form, or an
-// import) to add to a user's library. Status, Notes and Location apply only
-// if the entry is newly created.
+// import) to add to a user's library. Status and Notes apply only if the
+// entry is newly created.
 type AddRequest struct {
-	Book     book.Book
-	Status   string
-	Notes    string
-	Location string
+	Book   book.Book
+	Status string
+	Notes  string
 }
 
 // AddResult is what Add returns. Existed is true when the user already had
@@ -136,15 +134,13 @@ type ImportResult struct {
 
 // EntryUpdate is an edit of an entry's per-user fields.
 type EntryUpdate struct {
-	Status   string
-	Notes    string
-	Location string
+	Status string
+	Notes  string
 }
 
 // Limits on the free-text entry fields, in runes.
 const (
 	MaxNotesLen    = 2000
-	MaxLocationLen = 200
 	MaxShelfName   = 60
 	MaxCategoryLen = 100
 )
@@ -166,13 +162,12 @@ const MaxImportItems = 5000
 var (
 	// ErrNotFound means the entry (or profile) doesn't exist or isn't the
 	// caller's — the two are deliberately indistinguishable.
-	ErrNotFound        = errors.New("shelf: not found")
-	ErrInvalidISBN     = errors.New("shelf: isbn must be 13 digits")
-	ErrInvalidBook     = errors.New("shelf: title and author are required and source must be known")
-	ErrInvalidStatus   = errors.New("shelf: status must be unread, reading or read")
-	ErrNotesTooLong    = errors.New("shelf: notes too long")
-	ErrLocationTooLong = errors.New("shelf: location too long")
-	ErrTooManyItems    = errors.New("shelf: too many items")
+	ErrNotFound      = errors.New("shelf: not found")
+	ErrInvalidISBN   = errors.New("shelf: isbn must be 13 digits")
+	ErrInvalidBook   = errors.New("shelf: title and author are required and source must be known")
+	ErrInvalidStatus = errors.New("shelf: status must be unread, reading or read")
+	ErrNotesTooLong  = errors.New("shelf: notes too long")
+	ErrTooManyItems  = errors.New("shelf: too many items")
 
 	// Shelf (the physical kind) errors.
 	ErrShelfNameRequired = errors.New("shelf: shelf name is required")

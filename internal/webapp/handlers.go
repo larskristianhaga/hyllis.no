@@ -106,14 +106,13 @@ type scanItemData struct {
 }
 
 // entryDetailsData backs the entry-details partial: the per-user fields
-// (reading status, notes, location) of one library entry.
+// (reading status, notes) of one library entry.
 type entryDetailsData struct {
-	ID       string
-	Status   string
-	Notes    string
-	Location string
-	Saved    bool
-	Error    string
+	ID     string
+	Status string
+	Notes  string
+	Saved  bool
+	Error  string
 }
 
 type bookDetailData struct {
@@ -322,20 +321,19 @@ func newEntryDetails(it *shelf.Item) *entryDetailsData {
 	if !library.ValidStatus(status) {
 		status = library.StatusUnread
 	}
-	return &entryDetailsData{ID: it.ID, Status: status, Notes: it.Notes, Location: it.Location}
+	return &entryDetailsData{ID: it.ID, Status: status, Notes: it.Notes}
 }
 
 // entryUpdateErrors maps shelf validation errors to the messages shown on
 // the entry-details form.
 var entryUpdateErrors = map[error]string{
-	shelf.ErrInvalidStatus:   "Ugyldig lesestatus.",
-	shelf.ErrNotesTooLong:    "Notatet er for langt (maks 2000 tegn).",
-	shelf.ErrLocationTooLong: "Plasseringen er for lang (maks 200 tegn).",
+	shelf.ErrInvalidStatus: "Ugyldig lesestatus.",
+	shelf.ErrNotesTooLong:  "Notatet er for langt (maks 2000 tegn).",
 }
 
 // bookUpdate backs PATCH /books/{id} (id is a library entry id): it saves
-// the reading status, notes, and location the user edited on the detail
-// page and re-renders the entry-details form with a confirmation.
+// the reading status and notes the user edited on the detail page and
+// re-renders the entry-details form with a confirmation.
 func (h *handlers) bookUpdate(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if err := r.ParseForm(); err != nil {
@@ -344,11 +342,10 @@ func (h *handlers) bookUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	u := shelf.EntryUpdate{
-		Status:   r.FormValue("status"),
-		Notes:    strings.TrimSpace(r.FormValue("notes")),
-		Location: strings.TrimSpace(r.FormValue("location")),
+		Status: r.FormValue("status"),
+		Notes:  strings.TrimSpace(r.FormValue("notes")),
 	}
-	data := &entryDetailsData{ID: id, Status: u.Status, Notes: u.Notes, Location: u.Location}
+	data := &entryDetailsData{ID: id, Status: u.Status, Notes: u.Notes}
 
 	it, err := h.shelf.Update(r.Context(), userID(r), id, u)
 	if err != nil {
@@ -600,9 +597,13 @@ func (h *handlers) confirmSubmit(w http.ResponseWriter, r *http.Request) {
 		Format:       strings.TrimSpace(r.FormValue("format")),
 		BackCoverURL: strings.TrimSpace(r.FormValue("back_cover_url")),
 		Categories:   r.Form["categories"],
-		Language:     strings.TrimSpace(r.FormValue("language")),
-		Pages:        pages,
-		Source:       source,
+		// Colours are checked against palette.Valid in shelf.validateAdd:
+		// they left us as hex, but they come back as form input.
+		CoverColors:     r.Form["cover_colors"],
+		BackCoverColors: r.Form["back_cover_colors"],
+		Language:        strings.TrimSpace(r.FormValue("language")),
+		Pages:           pages,
+		Source:          source,
 	}
 	h.addAndRender(w, r, shelf.AddRequest{Book: b}, "Fant boken, men kunne ikke lagre den. Prøv igjen.")
 }

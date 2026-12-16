@@ -44,9 +44,14 @@ func Enrich(stored, found Book) (Book, bool) {
 	num(&merged.Pages, found.Pages)
 	str(&merged.Format, found.Format)
 	str(&merged.BackCoverURL, found.BackCoverURL)
-	if len(found.Categories) > 0 && (replace || len(merged.Categories) == 0) {
-		merged.Categories = slices.Clone(found.Categories)
+	strs := func(dst *[]string, src []string) {
+		if len(src) > 0 && (replace || len(*dst) == 0) {
+			*dst = slices.Clone(src)
+		}
 	}
+	strs(&merged.Categories, found.Categories)
+	strs(&merged.CoverColors, found.CoverColors)
+	strs(&merged.BackCoverColors, found.BackCoverColors)
 	if replace {
 		merged.Source = found.Source
 	}
@@ -59,7 +64,9 @@ func sameMetadata(a, b Book) bool {
 	return a.Title == b.Title && a.Author == b.Author && a.Publisher == b.Publisher &&
 		a.Year == b.Year && a.CoverURL == b.CoverURL && a.Language == b.Language &&
 		a.Pages == b.Pages && a.Format == b.Format && a.BackCoverURL == b.BackCoverURL &&
-		slices.Equal(a.Categories, b.Categories) && a.Source == b.Source
+		slices.Equal(a.Categories, b.Categories) &&
+		slices.Equal(a.CoverColors, b.CoverColors) &&
+		slices.Equal(a.BackCoverColors, b.BackCoverColors) && a.Source == b.Source
 }
 
 // Incomplete reports whether a lookup could still improve b: it was typed
@@ -71,7 +78,10 @@ func sameMetadata(a, b Book) bool {
 // something the user chose to do, and the lookup behind it is normally a
 // cache hit. BackCoverURL and Categories are deliberately left out — they
 // feed work that doesn't exist yet, and are not worth a lookup of their
-// own.
+// own. The cover colours are left out for the same reason, and for one
+// more: they are derived from an image we usually already have the URL of,
+// so a lookup is the wrong tool for filling them (see internal/backfill,
+// which has its own reason to revisit a row).
 func (b Book) Incomplete() bool {
 	return b.Source == "manual" || b.Title == "" || b.Author == "" || b.Publisher == "" ||
 		b.Year == 0 || b.CoverURL == "" || b.Language == "" || b.Pages == 0 || b.Format == ""
