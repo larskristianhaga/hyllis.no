@@ -35,7 +35,11 @@ func New(addr string, render *web.Renderer, shelfSvc *shelf.Service, lookupAPI L
 	// Public pages. They still pick up a valid session when there is one,
 	// so the layout shows the right nav and / can show the visitor's own
 	// recently added books.
-	mux.Handle("GET /", optionalAuth(http.HandlerFunc(h.home)))
+	//
+	// "GET /{$}" is the root and only the root. A plain "GET /" would also
+	// match every unrouted path, so a typo answered 200 with the front
+	// page; those now fall through to the catch-all at the bottom.
+	mux.Handle("GET /{$}", optionalAuth(http.HandlerFunc(h.home)))
 	mux.Handle("GET /login", optionalAuth(http.HandlerFunc(h.loginPage)))
 	mux.HandleFunc("POST /login", h.loginSubmit)
 	mux.Handle("GET /register", optionalAuth(http.HandlerFunc(h.registerPage)))
@@ -62,8 +66,14 @@ func New(addr string, render *web.Renderer, shelfSvc *shelf.Service, lookupAPI L
 	mux.Handle("POST /shelves/{id}/books", requireAuth(http.HandlerFunc(h.shelfPlace)))
 	mux.Handle("DELETE /shelves/{id}/books/{entryId}", requireAuth(http.HandlerFunc(h.shelfRemove)))
 	mux.Handle("POST /shelves/{id}/books/{entryId}/move", requireAuth(http.HandlerFunc(h.shelfMove)))
+
 	mux.Handle("GET /library/export.csv", requireAuth(http.HandlerFunc(h.libraryExport)))
 	mux.Handle("POST /library/import", requireAuth(http.HandlerFunc(h.libraryImport)))
+
+	// Anything no pattern above claims, whatever the method. Written last
+	// for readability only — ServeMux picks the most specific pattern, not
+	// the first registered one.
+	mux.Handle("/", optionalAuth(http.HandlerFunc(h.notFound)))
 
 	return &http.Server{
 		Addr:              addr,

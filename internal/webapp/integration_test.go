@@ -358,3 +358,32 @@ func TestLibraryStatusFilterAndBadges(t *testing.T) {
 		t.Errorf("pageURL = %q, want it to keep status=read", got)
 	}
 }
+
+// An address that matches no route must say so, with a 404 — not answer
+// 200 with the front page, which a bare "GET /" pattern would have done.
+func TestUnknownPathIs404(t *testing.T) {
+	h := newStack(t)
+	// A nil verifier/auth client is enough here: auth.Optional only reaches
+	// them when the request carries session cookies, and none of these do.
+	srv := New(":0", h.render, h.shelf, h.lookup, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	for _, tt := range []struct {
+		method, path string
+		wantStatus   int
+		wantBody     string
+	}{
+		{"GET", "/", http.StatusOK, "hyllis"},
+		{"GET", "/hyler", http.StatusNotFound, "står ikke i noen hylle"},
+		{"GET", "/library/nope", http.StatusNotFound, "står ikke i noen hylle"},
+		{"POST", "/noe-helt-annet", http.StatusNotFound, "står ikke i noen hylle"},
+	} {
+		rec := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, httptest.NewRequest(tt.method, tt.path, nil))
+		if rec.Code != tt.wantStatus {
+			t.Errorf("%s %s = %d, want %d", tt.method, tt.path, rec.Code, tt.wantStatus)
+		}
+		if !strings.Contains(rec.Body.String(), tt.wantBody) {
+			t.Errorf("%s %s body missing %q", tt.method, tt.path, tt.wantBody)
+		}
+	}
+}

@@ -250,6 +250,20 @@ func (h *handlers) displayName(r *http.Request) string {
 	return p.DisplayName
 }
 
+// notFoundData backs the not_found page.
+type notFoundData struct {
+	// Path is the address that matched nothing, echoed back so the reader
+	// can see the typo.
+	Path string
+}
+
+// notFound answers every unrouted path with the 404 page and a 404 status.
+// It is reached through optionalAuth, so a logged-in visitor keeps their
+// navigation instead of being shown the logged-out header.
+func (h *handlers) notFound(w http.ResponseWriter, r *http.Request) {
+	h.render.PageWithStatus(w, r, "not_found", http.StatusNotFound, notFoundData{Path: r.URL.Path})
+}
+
 func (h *handlers) scanPage(w http.ResponseWriter, r *http.Request) {
 	h.warmLookup()
 	h.render.Page(w, r, "scan", nil)

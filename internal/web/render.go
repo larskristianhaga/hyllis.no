@@ -33,16 +33,18 @@ var pageNames = []string{
 	"book_detail",
 	"login",
 	"register",
+	"not_found",
 }
 
 // pageTitles are the per-page <title>s (before the " – hyllis" suffix).
 // Pages whose title depends on their data implement Titled instead.
 var pageTitles = map[string]string{
-	"scan":     "Skann bok",
-	"library":  "Bibliotek",
-	"shelves":  "Bokhyller",
-	"login":    "Logg inn",
-	"register": "Registrer deg",
+	"scan":      "Skann bok",
+	"library":   "Bibliotek",
+	"shelves":   "Bokhyller",
+	"login":     "Logg inn",
+	"register":  "Registrer deg",
+	"not_found": "Fant ikke siden",
 }
 
 // Titled can be implemented by a page's data to override pageTitles, e.g.
