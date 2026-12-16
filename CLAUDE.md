@@ -88,7 +88,7 @@ All bokhylle-logikk kjøres i prosess via `internal/shelf.Service` mot Postgres;
 - Skannesiden (`/scan`) har en klientside-logg "Skannet nå": kameraet pauses aldri, hver ny kode får sin egen rad (`scan-item`-partialen) som fylles når oppslaget svarer, og alle skann-endepunktene under svarer med én slik rad. "Legg til automatisk" er standard (huskes i `localStorage`), loggen huskes i `sessionStorage`
 - `POST /books/scan` – ISBN fra kamera/manuelt felt → sjekker først om brukeren eier boka (`shelf.GetByISBN`), ellers `GET /v1/lookup` mot oppslags-API-et; preview, eller lagring ved "auto". Ved `not_found` rendres manuelt utfyllingsskjema
 - `POST /books/confirm`, `POST /books/manual` (`kilde: manual`) → `shelf.Add` (returnerer eksisterende oppføring ved duplikat)
-- `GET /library` (alias `GET /books`), `GET /books/search` (htmx-partial) → `shelf.List` (`PerPage: -1` = alt, brukes av CSV-eksport)
+- `GET /library` (alias `GET /books`), `GET /books/search` (htmx-partial) → `shelf.List` (`PerPage: -1` = alt, brukes av CSV-eksport). Query-parametre: `q`, `field`, `status`, `sort`, `page` – alle bæres videre i paging-URL-en
 - `GET|PATCH|DELETE /books/{id}` – `id` er library entry-id, aldri `books.id`. Andres oppføringer gir 404. DELETE svarer 204 + `HX-Redirect: /library` ved htmx-kall, men med `?from=scan` ("Angre" i skanneloggen) svarer den med raden i fjernet-tilstand i stedet
 - `GET /library/export.csv`, `POST /library/import` – CSV-formatet håndteres i web-appen; import (maks 5000) bruker kun data fra fila, ingen oppslag
 - `GET /shelves` – hyllesiden: hver hylle tegnet som server-rendret SVG (én `rect` per bokrygg) pluss bøkene som ikke står i noen hylle. `POST /shelves`, `PATCH|DELETE /shelves/{id}`, `POST /shelves/{id}/books` (sett bok bakerst), `DELETE /shelves/{id}/books/{entryId}` (ta ut), `POST /shelves/{id}/books/{entryId}/move` (`dir=left|right`). Alle mutasjonene svarer med hele `shelves-board`-partialen, så siden aldri kommer ut av synk med databasen. Ren HTMX, ingen ny JS
@@ -100,8 +100,9 @@ Viktig prinsipp: lookup er den eneste operasjonen som snakker med eksterne tjene
 ## Søk og filtrering i eget bibliotek
 
 - Søket kjøres i web-appen mot Postgres (`shelf.pageOf`), aldri i oppslags-API-et.
-- Søk er **fuzzy/skrivefeil-tolerant** (`internal/fuzzy`, avhengighetsfri – substring-match per ord med Levenshtein-fallback), ikke eksakt substring-match. Matcher på tittel + forfatter.
+- Søk er **fuzzy/skrivefeil-tolerant** (`internal/fuzzy`, avhengighetsfri – substring-match per ord med Levenshtein-fallback), ikke eksakt substring-match. Matcher på tittel, forfatter og forlag (`shelf.pageOf`, ett sammenslått felt).
 - Feltvelgeren i biblioteket ("Vis kun bøker med …") er **rent kosmetisk utvisning** – den påvirker aldri hva søket matcher på, bare hvilke felt som vises i resultatlisten. Søk og filter er to uavhengige ting; kobl dem ikke sammen igjen.
+- Lesestatus-velgeren (`ListOptions.Status`, tom = alle) er derimot et **ekte filter**: den fjerner bøker fra resultatet. En rad uten kjent status teller som `unread` (`shelf.entryStatus`). `Page.Total` er alltid hele biblioteket, `Page.Matches` det filtrerte antallet, så "Viser X av Y" stemmer uansett hvilke filtre som står på
 - Resultater sorteres deterministisk (nyeste `created_at` først, ISBN som tiebreak) – viktig i minne-repoet siden Go's map-iterasjon ellers gir tilfeldig rekkefølge.
 
 ## Forsidehilsen

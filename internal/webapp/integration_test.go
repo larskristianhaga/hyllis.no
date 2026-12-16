@@ -307,3 +307,54 @@ func TestRescanOfOwnedBookFillsCover(t *testing.T) {
 		t.Fatalf("owned book after re-scan = %+v, %v", it, err)
 	}
 }
+
+// The library's reading-status filter must narrow the result set, and the
+// cards must say which books are being read or have been read.
+func TestLibraryStatusFilterAndBadges(t *testing.T) {
+	h := newStack(t)
+
+	for _, isbn := range []string{"9788202000001", "9788202000002"} {
+		if rec := call(h.scanSubmit, "POST", "/books/scan", url.Values{"isbn": {isbn}, "auto": {"true"}}, ""); rec.Code != http.StatusOK {
+			t.Fatalf("scan %s: %d", isbn, rec.Code)
+		}
+	}
+
+	// No badge while both are unread: that is the default status.
+	rec := call(h.librarySearch, "GET", "/books/search", nil, "")
+	if strings.Contains(rec.Body.String(), "book-card__status") {
+		t.Errorf("unread books should carry no status badge: %s", rec.Body.String())
+	}
+
+	// Mark Sult as read, via its library entry.
+	it, err := h.shelf.GetByISBN(context.Background(), "u1", "9788202000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := call(h.bookUpdate, "PATCH", "/books/"+it.ID, url.Values{"status": {library.StatusRead}}, it.ID); rec.Code != http.StatusOK {
+		t.Fatalf("update status: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = call(h.librarySearch, "GET", "/books/search?status=read", nil, "")
+	body := rec.Body.String()
+	if !strings.Contains(body, "Sult") || strings.Contains(body, "Markens grøde") {
+		t.Errorf("status=read should show only Sult: %s", body)
+	}
+	if !strings.Contains(body, "book-card__status--read") || !strings.Contains(body, "Lest") {
+		t.Errorf("read book should carry a badge: %s", body)
+	}
+	// Total stays the whole library even though the list is filtered.
+	if !strings.Contains(body, "Viser 1 av 2") {
+		t.Errorf("filtered count should read 1 of 2: %s", body)
+	}
+
+	rec = call(h.librarySearch, "GET", "/books/search?status=reading", nil, "")
+	if !strings.Contains(rec.Body.String(), "Ingen bøker har denne lesestatusen") {
+		t.Errorf("empty status filter needs its own message: %s", rec.Body.String())
+	}
+
+	// The filter survives into the paging URL, so infinite scroll keeps it.
+	q := parseLibraryQuery(httptest.NewRequest("GET", "/books/search?status=read&q=sult", nil))
+	if got := q.pageURL(2); !strings.Contains(got, "status=read") {
+		t.Errorf("pageURL = %q, want it to keep status=read", got)
+	}
+}

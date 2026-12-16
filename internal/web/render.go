@@ -14,6 +14,7 @@ import (
 
 	"github.com/larskristianhaga/hyllis.no/internal/auth"
 	"github.com/larskristianhaga/hyllis.no/internal/book"
+	"github.com/larskristianhaga/hyllis.no/internal/library"
 )
 
 //go:embed templates
@@ -118,6 +119,7 @@ func newFuncMap() template.FuncMap {
 		"sourceLabel":   sourceLabel,
 		"formatLabel":   formatLabel,
 		"languageLabel": languageLabel,
+		"statusLabel":   statusLabel,
 		"isActive":      isActive,
 		"https":         httpsURL,
 		// asset returns a cache-busted /static URL, e.g.
@@ -177,6 +179,18 @@ var formatLabels = map[string]string{
 // formatLabel returns the binding's display name, or "" when no provider
 // told us what the binding is.
 func formatLabel(format string) string { return formatLabels[format] }
+
+// statusLabels name the reading statuses a book card marks. Unread is
+// deliberately absent: it is the status a book is added with, so labelling
+// it would put a badge on nearly every card and tell the reader nothing.
+var statusLabels = map[string]string{
+	library.StatusReading: "Leser nå",
+	library.StatusRead:    "Lest",
+}
+
+// statusLabel returns the badge text for a reading status, or "" for one
+// that gets no badge.
+func statusLabel(status string) string { return statusLabels[status] }
 
 // Renderer renders full pages (wrapped in the shared layout) and standalone
 // HTMX partials from the embedded templates.

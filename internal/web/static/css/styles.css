@@ -441,6 +441,30 @@ summary:focus-visible,
   color: var(--color-muted);
 }
 
+/* Reading-status badge. Only "reading" and "read" get one (see
+   web.statusLabels), so it sits at the bottom of the card without
+   pushing the others around. */
+.book-card__status {
+  align-self: flex-start;
+  margin: 0;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.book-card__status--reading {
+  background: var(--color-secondary);
+  color: var(--color-primary);
+}
+
+.book-card__status--read {
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+}
+
 /* -------------------------------------------------------------------- */
 /* Book detail                                                          */
 /* -------------------------------------------------------------------- */

@@ -77,7 +77,7 @@ func TestTemplatesParseAndRender(t *testing.T) {
 	}
 
 	search := map[string]any{
-		"Books": nil, "Query": "", "Field": "all", "Sort": "new",
+		"Books": nil, "Query": "", "Field": "all", "Status": "", "Sort": "new",
 		"Total": 0, "Matches": 0, "NextURL": "",
 	}
 	rec := httptest.NewRecorder()

@@ -11,6 +11,9 @@
     <h3 class="book-card__title">{{.Title}}</h3>
     <p class="book-card__author">{{.Author}}</p>
     <p class="book-card__isbn">ISBN {{.ISBN}}</p>
+    {{- /* Unread books carry no badge: that is the default, and a badge on
+           nearly every card would say nothing. */ -}}
+    {{with statusLabel .Status}}<p class="book-card__status book-card__status--{{$.Status}}">{{.}}</p>{{end}}
   </div>
 </a>
 {{end}}

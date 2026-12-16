@@ -73,6 +73,11 @@ const (
 	FieldPublisher = "publisher"
 )
 
+// StatusAny is ListOptions.Status' "no reading-status filter" value — every
+// book, whether or not it has been read. The values that do filter are
+// library.StatusUnread/StatusReading/StatusRead.
+const StatusAny = ""
+
 // DefaultPerPage is the page size List uses when PerPage is 0.
 const DefaultPerPage = 24
 
@@ -80,14 +85,17 @@ const DefaultPerPage = 24
 //
 // Q fuzzily matches title, author and publisher together (internal/fuzzy).
 // Field is a separate, display-only filter that hides books with nothing
-// set in that field — it never changes what Q matches against. PerPage 0
-// means DefaultPerPage; a negative PerPage returns every match in one page
-// (used by CSV export).
+// set in that field — it never changes what Q matches against. Status keeps
+// only the books in that reading status (StatusAny for all of them).
+// PerPage 0 means DefaultPerPage; a negative PerPage returns every match in
+// one page (used by CSV export).
 type ListOptions struct {
-	Q       string
-	Field   string
-	Sort    string
-	Page    int
+	Q      string
+	Field  string
+	Status string
+	Sort   string
+	Page   int
+	// PerPage 0 means DefaultPerPage; negative means every match.
 	PerPage int
 }
 

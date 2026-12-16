@@ -48,7 +48,7 @@ type handlers struct {
 const homeRecentLimit = 4
 
 type homeData struct {
-	Books []*book.Book
+	Books []*cardView
 	// Quip is the light-hearted one-liner at the top of the page, drawn
 	// fresh on every visit from the clock, the calendar and the visitor's
 	// own library. It is the zero Quip when there is nothing to say.
@@ -62,10 +62,11 @@ type homeData struct {
 
 type searchResultsData struct {
 	// Books is the current page of matches.
-	Books []*book.Book
-	Query string
-	Field string
-	Sort  string
+	Books  []*cardView
+	Query  string
+	Field  string
+	Status string
+	Sort   string
 	// Total is the library's full, unfiltered size — shown alongside the
 	// (possibly filtered) match count so "how many books do I have" always
 	// reads correctly even while a search query narrows what's displayed.
@@ -158,10 +159,28 @@ func itemView(it *shelf.Item) *book.Book {
 	return &b
 }
 
+// cardView is one library entry as the card templates see it: the shared
+// book metadata (through the embedded *book.Book, so {{.Title}} and friends
+// keep working) plus the per-user fields a card shows.
+type cardView struct {
+	*book.Book
+	// Status is the normalized reading status, so a card can mark what the
+	// owner is reading or has read.
+	Status string
+}
+
 func itemViews(items []shelf.Item) []*book.Book {
 	out := make([]*book.Book, 0, len(items))
 	for i := range items {
 		out = append(out, itemView(&items[i]))
+	}
+	return out
+}
+
+func itemCards(items []shelf.Item) []*cardView {
+	out := make([]*cardView, 0, len(items))
+	for i := range items {
+		out = append(out, &cardView{Book: itemView(&items[i]), Status: items[i].Status})
 	}
 	return out
 }
@@ -186,7 +205,7 @@ func (h *handlers) home(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.log.Error("home: library snapshot failed", "error", err)
 	} else {
-		data.Books = itemViews(snapshot.Recent)
+		data.Books = itemCards(snapshot.Recent)
 		facts = quipFacts(facts.Now, snapshot.Stats)
 	}
 	data.Quip = quip.Pick(facts, nil)
@@ -261,7 +280,7 @@ func (h *handlers) libraryPage(w http.ResponseWriter, r *http.Request) {
 	data, err := h.searchData(r, q)
 	if err != nil {
 		h.log.Error("library: list failed", "error", err)
-		h.render.Page(w, r, "library", searchResultsData{Field: q.Field, Sort: q.Sort})
+		h.render.Page(w, r, "library", searchResultsData{Field: q.Field, Status: q.Status, Sort: q.Sort})
 		return
 	}
 	h.render.Page(w, r, "library", data)
@@ -631,22 +650,27 @@ const defaultSearchField = shelf.FieldAll
 // libraryQuery is the parsed, normalized "q"/"field"/"sort"/"page" query
 // of /library, /books and /books/search.
 type libraryQuery struct {
-	Q     string
-	Field string
-	Sort  string
-	Page  int
+	Q      string
+	Field  string
+	Status string
+	Sort   string
+	Page   int
 }
 
 func parseLibraryQuery(r *http.Request) libraryQuery {
 	v := r.URL.Query()
 	q := libraryQuery{
-		Q:     strings.TrimSpace(v.Get("q")),
-		Field: v.Get("field"),
-		Sort:  v.Get("sort"),
-		Page:  1,
+		Q:      strings.TrimSpace(v.Get("q")),
+		Field:  v.Get("field"),
+		Status: v.Get("status"),
+		Sort:   v.Get("sort"),
+		Page:   1,
 	}
 	if q.Field == "" {
 		q.Field = defaultSearchField
+	}
+	if !library.ValidStatus(q.Status) {
+		q.Status = shelf.StatusAny
 	}
 	switch q.Sort {
 	case shelf.SortNewest, shelf.SortOldest, shelf.SortTitle, shelf.SortAuthor:
@@ -664,6 +688,7 @@ func (q libraryQuery) pageURL(n int) string {
 	v := url.Values{}
 	v.Set("q", q.Q)
 	v.Set("field", q.Field)
+	v.Set("status", q.Status)
 	v.Set("sort", q.Sort)
 	v.Set("page", strconv.Itoa(n))
 	return "/books/search?" + v.Encode()
@@ -678,7 +703,7 @@ func (h *handlers) librarySearch(w http.ResponseWriter, r *http.Request) {
 	data, err := h.searchData(r, q)
 	if err != nil {
 		h.log.Error("library search failed", "error", err)
-		h.render.Partial(w, "search-results", searchResultsData{Query: q.Q, Field: q.Field, Sort: q.Sort})
+		h.render.Partial(w, "search-results", searchResultsData{Query: q.Q, Field: q.Field, Status: q.Status, Sort: q.Sort})
 		return
 	}
 
@@ -693,15 +718,16 @@ func (h *handlers) librarySearch(w http.ResponseWriter, r *http.Request) {
 // Postgres, never an external lookup.
 func (h *handlers) searchData(r *http.Request, q libraryQuery) (searchResultsData, error) {
 	page, err := h.shelf.List(r.Context(), userID(r), shelf.ListOptions{
-		Q: q.Q, Field: q.Field, Sort: q.Sort, Page: q.Page,
+		Q: q.Q, Field: q.Field, Status: q.Status, Sort: q.Sort, Page: q.Page,
 	})
 	if err != nil {
 		return searchResultsData{}, err
 	}
 	data := searchResultsData{
-		Books:   itemViews(page.Items),
+		Books:   itemCards(page.Items),
 		Query:   q.Q,
 		Field:   q.Field,
+		Status:  q.Status,
 		Sort:    q.Sort,
 		Total:   page.Total,
 		Matches: page.Matches,
