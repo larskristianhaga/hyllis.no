@@ -1,0 +1,73 @@
+name: "Build and test"
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+# A new push to the same branch makes the running check stale; let it go,
+# but never cancel a run on main.
+concurrency:
+  group: "ci-${{ github.ref }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: "Vet and test"
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
+
+    # The internal/db tests normally start their own Postgres through
+    # testcontainers. Here they get this one instead, through
+    # TEST_DATABASE_URL: a service container is already running by the time
+    # the job starts, so the suite neither pulls an image nor waits for one.
+    # Each startPostgres call still creates its own throwaway database on
+    # it, so the tests stay as isolated as they are locally.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: "Checkout code"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: "Setup Go"
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # 7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: "Check formatting"
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files are not gofmt'd:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: "Build"
+        run: go build ./...
+
+      - name: "Vet"
+        run: go vet ./...
+
+      - name: "Test"
+        run: go test ./...
+        env:
+          TEST_DATABASE_URL: "postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable"

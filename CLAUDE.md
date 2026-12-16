@@ -150,6 +150,7 @@ Repo-testene i `internal/db` kjører normalt mot en Postgres-testcontainer. Uten
 
 ## Driftsnotater
 
+- CI (`.github/workflows/ci.yml`) kjører på hver pull request og på push til `main`: `gofmt -l`, `go build`, `go vet` og hele testsuiten. `internal/db`-testene får en Postgres **service container** via `TEST_DATABASE_URL` i stedet for testcontainers – den kjører allerede når jobben starter, så suiten slipper å dra et image. Actions pinnes til full commit-SHA, som i de andre workflowene
 - Deploy (`.github/workflows/fly-deploy.yml`) kjører oppslags-API-et først (`fly.api.toml`, offentlige IP-er), så web-appen (`fly.toml`, eier DB og migrasjoner). Rekkefølgen er trygg fordi API-et tar imot kall både med og uten token. Hver app har sitt eget app-scopede deploy-token som GitHub-secret: `FLY_API_TOKEN_API` (hyllis-api) og `FLY_API_TOKEN` (hyllis)
 - Ingen av appene har lokal persistent state – all data i Postgres/Redis, så appen kan restartes/skaleres fritt
 - Ingen Fly Volume nødvendig
