@@ -3,6 +3,9 @@
    enhancements for tablet (600px) and desktop (900px) viewports. */
 
 :root {
+  /* Lets the browser paint its own chrome — form controls, scrollbars,
+     the autofill tint — to match whichever theme is in effect. */
+  color-scheme: light dark;
   --color-bg: #faf8f5;
   --color-surface: #ffffff;
   --color-text: #201a14;
@@ -30,6 +33,45 @@
   --spacing-2: 1rem;
   --spacing-3: 1.5rem;
   --spacing-4: 2rem;
+}
+
+/* Dark theme. Scanning happens in the evening as often as not, and a white
+   page next to a camera image is hard on the eyes. Only the palette changes
+   — every rule below works off these variables, so there is no second set
+   of layout rules to keep in step. The hues stay in the same warm brown
+   family as the light theme rather than turning grey. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #17130f;
+    --color-surface: #211b16;
+    --color-text: #f2ece3;
+    --color-muted: #ab9f91;
+    --color-border: #3a3028;
+    /* Lighter than the light theme's brown: it has to carry link and
+       button text on a dark background, not sit behind white text. */
+    --color-primary: #d9a273;
+    --color-primary-contrast: #231a12;
+    --color-secondary: #2e251d;
+    --color-error-bg: #3a1c17;
+    --color-error-text: #f3b4a8;
+    --color-success-bg: #16301b;
+    --color-success-text: #a7d9ae;
+    --color-warning-border: #c98a2a;
+    --color-warning-text: #e0b472;
+    --color-shelf-board: #6b543c;
+    --color-shelf-edge: #4a3c2d;
+    --shadow-card: 0 8px 20px rgba(0, 0, 0, 0.45);
+    --shadow-toast: 0 8px 20px rgba(0, 0, 0, 0.55);
+  }
+
+  /* Covers are printed for white paper; on a dark page their white
+     borders glare. A hair less brightness settles them into the card
+     without washing the artwork out. */
+  .book-card__cover img,
+  .book-detail__cover img,
+  .scan-item__cover img {
+    filter: brightness(0.92);
+  }
 }
 
 * {
