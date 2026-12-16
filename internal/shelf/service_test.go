@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -143,6 +144,60 @@ func TestListSearchSortAndPaging(t *testing.T) {
 	p, err = s.List(ctx, "bob", shelf.ListOptions{})
 	if err != nil || p.Total != 0 || len(p.Items) != 0 {
 		t.Fatalf("bob's list = %+v, %v", p, err)
+	}
+}
+
+func TestListFiltersByReadingStatus(t *testing.T) {
+	s := newService()
+	ctx := context.Background()
+	u := "alice"
+
+	var ids []string
+	for i, title := range []string{"Lest", "Leser", "Urørt"} {
+		isbn := "978100000000" + string(rune('0'+i))
+		res, err := s.Add(ctx, u, shelf.AddRequest{Book: book.Book{ISBN: isbn, Title: title, Author: "A"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, res.Item.ID)
+	}
+	if _, err := s.Update(ctx, u, ids[0], shelf.EntryUpdate{Status: library.StatusRead}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(ctx, u, ids[1], shelf.EntryUpdate{Status: library.StatusReading}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		status string
+		want   []string
+	}{
+		{shelf.StatusAny, []string{"Lest", "Leser", "Urørt"}},
+		{library.StatusRead, []string{"Lest"}},
+		{library.StatusReading, []string{"Leser"}},
+		// A book added without a status counts as unread.
+		{library.StatusUnread, []string{"Urørt"}},
+		// An unknown status filters nothing, like StatusAny.
+		{"finished", []string{"Lest", "Leser", "Urørt"}},
+	} {
+		p, err := s.List(ctx, u, shelf.ListOptions{Status: tt.status, Sort: shelf.SortTitle})
+		if err != nil {
+			t.Fatalf("status %q: %v", tt.status, err)
+		}
+		var got []string
+		for _, it := range p.Items {
+			got = append(got, it.Book.Title)
+		}
+		slices.Sort(got)
+		want := slices.Clone(tt.want)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("status %q = %v, want %v", tt.status, got, want)
+		}
+		// Total is always the whole library, however the list is filtered.
+		if p.Total != 3 || p.Matches != len(tt.want) {
+			t.Errorf("status %q: total=%d matches=%d, want 3/%d", tt.status, p.Total, p.Matches, len(tt.want))
+		}
 	}
 }
 

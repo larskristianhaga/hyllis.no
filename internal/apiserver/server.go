@@ -15,10 +15,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/larskristianhaga/hyllis.no/internal/api"
 	"github.com/larskristianhaga/hyllis.no/internal/book"
+	"github.com/larskristianhaga/hyllis.no/internal/cover"
 	"github.com/larskristianhaga/hyllis.no/internal/lookup"
 )
 
@@ -27,9 +29,18 @@ type Resolver interface {
 	Resolve(ctx context.Context, isbn string) (*book.Book, error)
 }
 
-// Deps are the API's backing services.
+// CoverFetcher fetches a book cover from the provider that hosts it.
+// *cover.Proxy implements it.
+type CoverFetcher interface {
+	Fetch(ctx context.Context, rawURL string) (*api.Image, error)
+}
+
+// Deps are the API's backing services. Covers is optional: without it the
+// cover endpoint answers 404 and the web app falls back to its
+// placeholder.
 type Deps struct {
 	Lookup Resolver
+	Covers CoverFetcher
 	Log    *slog.Logger
 }
 
@@ -43,6 +54,7 @@ func Handler(d Deps) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.Handle("GET /v1/lookup/{isbn}", lookupISBN(d.Lookup, d.Log))
+	mux.Handle("GET /v1/cover", fetchCover(d.Covers, d.Log))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, api.CodeNotFound, "no such endpoint")
 	})
@@ -80,6 +92,51 @@ func lookupISBN(resolver Resolver, log *slog.Logger) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, b)
+	}
+}
+
+// coverMaxAge is how long a fetched cover may be reused by whoever asked
+// for it. A provider's cover URL names one image, so it is safe to hold on
+// to for a long time.
+const coverMaxAge = 30 * 24 * time.Hour
+
+// fetchCover relays a cover image from the provider hosting it, so that
+// browsers never connect to the bookshops themselves (see internal/cover).
+// The URL comes in as the "url" query parameter; everything about what is
+// safe to fetch and to hand back is decided in internal/cover, not here.
+func fetchCover(covers CoverFetcher, log *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if covers == nil {
+			writeError(w, http.StatusNotFound, api.CodeNotFound, "cover proxy not configured")
+			return
+		}
+		raw := r.URL.Query().Get("url")
+		if raw == "" {
+			writeError(w, http.StatusBadRequest, api.CodeInvalidURL, "url is required")
+			return
+		}
+
+		img, err := covers.Fetch(r.Context(), raw)
+		switch {
+		case errors.Is(err, cover.ErrInvalidURL):
+			writeError(w, http.StatusBadRequest, api.CodeInvalidURL, "that url cannot be fetched")
+			return
+		case errors.Is(err, cover.ErrNotFound):
+			writeError(w, http.StatusNotFound, api.CodeNotFound, "no image at that url")
+			return
+		case err != nil:
+			log.Error("api: fetch cover failed", "error", err)
+			writeError(w, http.StatusBadGateway, api.CodeInternal, "could not fetch the image")
+			return
+		}
+
+		h := w.Header()
+		h.Set("Content-Type", img.ContentType)
+		h.Set("Content-Length", strconv.Itoa(len(img.Data)))
+		// Overrides jsonHeaders' no-store: this one is worth caching.
+		h.Set("Cache-Control", "public, max-age="+strconv.Itoa(int(coverMaxAge.Seconds())))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(img.Data)
 	}
 }
 

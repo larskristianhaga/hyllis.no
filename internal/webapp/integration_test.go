@@ -20,6 +20,7 @@ import (
 	"github.com/larskristianhaga/hyllis.no/internal/apiserver"
 	"github.com/larskristianhaga/hyllis.no/internal/auth"
 	"github.com/larskristianhaga/hyllis.no/internal/book"
+	"github.com/larskristianhaga/hyllis.no/internal/cover"
 	"github.com/larskristianhaga/hyllis.no/internal/library"
 	"github.com/larskristianhaga/hyllis.no/internal/lookup"
 	"github.com/larskristianhaga/hyllis.no/internal/shelf"
@@ -208,6 +209,10 @@ func (warmSpy) Lookup(context.Context, string) (*book.Book, error) {
 	return nil, errors.New("not used")
 }
 
+func (warmSpy) Cover(context.Context, string) (*api.Image, error) {
+	return nil, errors.New("not used")
+}
+
 func (s warmSpy) Warm(context.Context) error {
 	s.warmed <- struct{}{}
 	return nil
@@ -305,5 +310,158 @@ func TestRescanOfOwnedBookFillsCover(t *testing.T) {
 	}
 	if it, err := h.shelf.GetByISBN(ctx, "u1", isbn); err != nil || it.Book.CoverURL != "https://c/mg.jpg" {
 		t.Fatalf("owned book after re-scan = %+v, %v", it, err)
+	}
+}
+
+// The library's reading-status filter must narrow the result set, and the
+// cards must say which books are being read or have been read.
+func TestLibraryStatusFilterAndBadges(t *testing.T) {
+	h := newStack(t)
+
+	for _, isbn := range []string{"9788202000001", "9788202000002"} {
+		if rec := call(h.scanSubmit, "POST", "/books/scan", url.Values{"isbn": {isbn}, "auto": {"true"}}, ""); rec.Code != http.StatusOK {
+			t.Fatalf("scan %s: %d", isbn, rec.Code)
+		}
+	}
+
+	// No badge while both are unread: that is the default status.
+	rec := call(h.librarySearch, "GET", "/books/search", nil, "")
+	if strings.Contains(rec.Body.String(), "book-card__status") {
+		t.Errorf("unread books should carry no status badge: %s", rec.Body.String())
+	}
+
+	// Mark Sult as read, via its library entry.
+	it, err := h.shelf.GetByISBN(context.Background(), "u1", "9788202000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := call(h.bookUpdate, "PATCH", "/books/"+it.ID, url.Values{"status": {library.StatusRead}}, it.ID); rec.Code != http.StatusOK {
+		t.Fatalf("update status: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = call(h.librarySearch, "GET", "/books/search?status=read", nil, "")
+	body := rec.Body.String()
+	if !strings.Contains(body, "Sult") || strings.Contains(body, "Markens grøde") {
+		t.Errorf("status=read should show only Sult: %s", body)
+	}
+	if !strings.Contains(body, "book-card__status--read") || !strings.Contains(body, "Lest") {
+		t.Errorf("read book should carry a badge: %s", body)
+	}
+	// Total stays the whole library even though the list is filtered.
+	if !strings.Contains(body, "Viser 1 av 2") {
+		t.Errorf("filtered count should read 1 of 2: %s", body)
+	}
+
+	rec = call(h.librarySearch, "GET", "/books/search?status=reading", nil, "")
+	if !strings.Contains(rec.Body.String(), "Ingen bøker har denne lesestatusen") {
+		t.Errorf("empty status filter needs its own message: %s", rec.Body.String())
+	}
+
+	// The filter survives into the paging URL, so infinite scroll keeps it.
+	q := parseLibraryQuery(httptest.NewRequest("GET", "/books/search?status=read&q=sult", nil))
+	if got := q.pageURL(2); !strings.Contains(got, "status=read") {
+		t.Errorf("pageURL = %q, want it to keep status=read", got)
+	}
+}
+
+// An address that matches no route must say so, with a 404 — not answer
+// 200 with the front page, which a bare "GET /" pattern would have done.
+func TestUnknownPathIs404(t *testing.T) {
+	h := newStack(t)
+	// A nil verifier/auth client is enough here: auth.Optional only reaches
+	// them when the request carries session cookies, and none of these do.
+	srv := New(":0", h.render, h.shelf, h.lookup, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	for _, tt := range []struct {
+		method, path string
+		wantStatus   int
+		wantBody     string
+	}{
+		{"GET", "/", http.StatusOK, "hyllis"},
+		{"GET", "/hyler", http.StatusNotFound, "står ikke i noen hylle"},
+		{"GET", "/library/nope", http.StatusNotFound, "står ikke i noen hylle"},
+		{"POST", "/noe-helt-annet", http.StatusNotFound, "står ikke i noen hylle"},
+	} {
+		rec := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, httptest.NewRequest(tt.method, tt.path, nil))
+		if rec.Code != tt.wantStatus {
+			t.Errorf("%s %s = %d, want %d", tt.method, tt.path, rec.Code, tt.wantStatus)
+		}
+		if !strings.Contains(rec.Body.String(), tt.wantBody) {
+			t.Errorf("%s %s body missing %q", tt.method, tt.path, tt.wantBody)
+		}
+	}
+}
+
+// fakeCovers stands in for internal/cover in the API: it answers for one
+// URL and nothing else, so the relay can be exercised without reaching a
+// real provider.
+type fakeCovers struct{ calls int }
+
+func (f *fakeCovers) Fetch(_ context.Context, rawURL string) (*api.Image, error) {
+	f.calls++
+	switch rawURL {
+	case "https://provider.example/good.png":
+		return &api.Image{ContentType: "image/png", Data: []byte("\x89PNG-data")}, nil
+	case "https://provider.example/gone.png":
+		return nil, cover.ErrNotFound
+	default:
+		return nil, cover.ErrInvalidURL
+	}
+}
+
+// A cover must reach the browser from hyllis' own origin, relayed through
+// the lookup API — the browser must never connect to the bookshop.
+func TestCoverRelay(t *testing.T) {
+	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+	covers := &fakeCovers{}
+	apiSrv := httptest.NewServer(apiserver.Handler(apiserver.Deps{
+		Lookup: stubResolver{},
+		Covers: covers,
+		Log:    discard,
+	}))
+	defer apiSrv.Close()
+
+	render, err := web.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shelfSvc := shelf.NewService(book.NewMemoryRepository(nil), library.NewMemoryRepository(), library.NewMemoryShelfRepository(), user.NewMemoryRepository(), discard)
+	h := newHandlers(render, shelfSvc, api.NewClient(apiSrv.URL), nil, discard)
+
+	rec := call(h.cover, "GET", "/covers?url=https%3A%2F%2Fprovider.example%2Fgood.png", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("relay: %d", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "image/png" {
+		t.Errorf("content type = %q, want image/png", got)
+	}
+	if rec.Body.String() != "\x89PNG-data" {
+		t.Errorf("relayed body = %q", rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "max-age=") {
+		t.Errorf("a relayed cover should be cacheable, got %q", cc)
+	}
+
+	// Anything that fails answers with the placeholder, never an error:
+	// a broken-image icon in the middle of a bookshelf is worse than a
+	// blank panel.
+	for _, target := range []string{
+		"/covers?url=https%3A%2F%2Fprovider.example%2Fgone.png",
+		"/covers?url=https%3A%2F%2Fprovider.example%2Frefused.png",
+		"/covers",
+	} {
+		rec := call(h.cover, "GET", target, nil, "")
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s = %d, want 200 with the placeholder", target, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != "image/svg+xml" {
+			t.Errorf("%s content type = %q, want the placeholder", target, got)
+		}
+	}
+
+	// A missing URL must not cost a call to the API at all.
+	if covers.calls != 3 {
+		t.Errorf("API fetches = %d, want 3 (the empty url is answered locally)", covers.calls)
 	}
 }

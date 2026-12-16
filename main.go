@@ -46,6 +46,7 @@ import (
 	"github.com/larskristianhaga/hyllis.no/internal/auth"
 	"github.com/larskristianhaga/hyllis.no/internal/backfill"
 	"github.com/larskristianhaga/hyllis.no/internal/book"
+	"github.com/larskristianhaga/hyllis.no/internal/cover"
 	"github.com/larskristianhaga/hyllis.no/internal/db"
 	"github.com/larskristianhaga/hyllis.no/internal/library"
 	"github.com/larskristianhaga/hyllis.no/internal/lookup"
@@ -156,10 +157,11 @@ func envOr(key, fallback string) string {
 // cache and the lookup providers. It is public (no authentication) and
 // never touches the database.
 func apiServers(ctx context.Context, logger *slog.Logger, addr string) ([]*http.Server, error) {
-	cache, err := newISBNCache(ctx, logger)
+	redisClient, err := newRedisClient(ctx, logger)
 	if err != nil {
 		return nil, fmt.Errorf("connect to redis: %w", err)
 	}
+	cache, coverStore := newCaches(redisClient)
 
 	providers := []lookup.Provider{
 		lookup.NewGoogleBooksProvider(os.Getenv("GOOGLE_BOOKS_API_KEY")),
@@ -187,9 +189,11 @@ func apiServers(ctx context.Context, logger *slog.Logger, addr string) ([]*http.
 	lookupSvc := lookup.NewService(cache, providers, logger,
 		lookup.WithColorist(lookup.NewHTTPColorist()))
 
+	apiLog := logger.With("service", "api")
 	srv := apiserver.New(addr, apiserver.Deps{
 		Lookup: lookupSvc,
-		Log:    logger.With("service", "api"),
+		Covers: cover.New(coverStore, apiLog),
+		Log:    apiLog,
 	})
 	return []*http.Server{srv}, nil
 }
@@ -274,17 +278,17 @@ func newRepositories(pool *bun.DB) (book.Repository, user.Repository, library.Re
 	return db.NewBookRepository(pool), db.NewUserRepository(pool), db.NewLibraryRepository(pool), db.NewShelfRepository(pool)
 }
 
-// newISBNCache builds the ISBN lookup cache from REDIS_URL. If it's unset
-// (e.g. local development without a Redis instance), it logs a warning and
-// falls back to lookup.NoopCache so the app still serves — lookups just
-// always go straight to the external providers. If REDIS_URL is set but
-// unreachable, that's a misconfiguration and startup fails fast, mirroring
-// db.NewPool's ping-on-connect.
-func newISBNCache(ctx context.Context, logger *slog.Logger) (lookup.Cache, error) {
+// newRedisClient connects to REDIS_URL, which the API uses for both of its
+// caches (ISBN lookups and cover images). If it's unset (e.g. local
+// development without a Redis instance), it logs a warning and returns a
+// nil client so the app still serves, just uncached. If REDIS_URL is set
+// but unreachable, that's a misconfiguration and startup fails fast,
+// mirroring db.NewPool's ping-on-connect.
+func newRedisClient(ctx context.Context, logger *slog.Logger) (redis.UniversalClient, error) {
 	redisURL := os.Getenv("REDIS_URL")
 	if redisURL == "" {
-		logger.Warn("REDIS_URL not set, ISBN lookups will not be cached")
-		return lookup.NoopCache{}, nil
+		logger.Warn("REDIS_URL not set, ISBN lookups and covers will not be cached")
+		return nil, nil
 	}
 
 	opts, err := redis.ParseURL(redisURL)
@@ -296,8 +300,18 @@ func newISBNCache(ctx context.Context, logger *slog.Logger) (lookup.Cache, error
 	if err := client.Ping(ctx).Err(); err != nil {
 		return nil, err
 	}
+	return client, nil
+}
 
-	return lookup.NewRedisCache(client), nil
+// newCaches builds the API's two caches from a Redis client, or their
+// do-nothing equivalents when there is none (see newRedisClient). They
+// share one connection but not one key space: ISBN entries live under
+// "isbn:v4:", cover images under "cover:v1:".
+func newCaches(client redis.UniversalClient) (lookup.Cache, cover.Store) {
+	if client == nil {
+		return lookup.NoopCache{}, cover.NoopStore{}
+	}
+	return lookup.NewRedisCache(client), cover.NewRedisStore(client)
 }
 
 // runBackfill runs the one-off enrichment job over the books already in the

@@ -25,6 +25,12 @@ func TestSecurityHeaders(t *testing.T) {
 		t.Error("HSTS must not be sent over plain HTTP")
 	}
 
+	// Every script hyllis serves is its own (htmx and html5-qrcode are
+	// vendored under /static/js), so no other origin may run code here.
+	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "script-src 'self';") {
+		t.Errorf("script-src must allow nothing but 'self', got %q", got)
+	}
+
 	req := httptest.NewRequest("GET", "/", nil)
 	req.Header.Set("X-Forwarded-Proto", "https")
 	rec = httptest.NewRecorder()

@@ -81,3 +81,59 @@ func TestNoLibraryRoutes(t *testing.T) {
 		}
 	}
 }
+
+// The cover endpoint is optional: without a fetcher wired in, it answers
+// 404 so the web app falls back to its placeholder instead of failing.
+func TestCoverEndpointWithoutFetcher(t *testing.T) {
+	_, base := newTestAPI(t)
+	resp, err := http.Get(base + "/v1/cover?url=https://example.com/x.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("GET /v1/cover without a fetcher = %d, want 404", resp.StatusCode)
+	}
+}
+
+type stubCovers struct{}
+
+func (stubCovers) Fetch(_ context.Context, rawURL string) (*api.Image, error) {
+	if rawURL == "https://example.com/x.png" {
+		return &api.Image{ContentType: "image/png", Data: []byte("png")}, nil
+	}
+	return nil, lookup.ErrNotFound
+}
+
+func TestCoverEndpoint(t *testing.T) {
+	srv := httptest.NewServer(apiserver.Handler(apiserver.Deps{
+		Lookup: fakeResolver{},
+		Covers: stubCovers{},
+		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}))
+	t.Cleanup(srv.Close)
+	c := api.NewClient(srv.URL)
+
+	img, err := c.Cover(context.Background(), "https://example.com/x.png")
+	if err != nil {
+		t.Fatalf("Cover: %v", err)
+	}
+	if img.ContentType != "image/png" || string(img.Data) != "png" {
+		t.Errorf("Cover = %q, %q", img.ContentType, img.Data)
+	}
+
+	// A cover is worth caching, unlike every JSON answer this API gives.
+	resp, err := http.Get(srv.URL + "/v1/cover?url=https://example.com/x.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if cc := resp.Header.Get("Cache-Control"); cc == "no-store" || cc == "" {
+		t.Errorf("Cache-Control = %q, want a max-age", cc)
+	}
+
+	// A URL with no "url" parameter is a client mistake, not a miss.
+	if _, err := c.Cover(context.Background(), ""); !api.IsCode(err, api.CodeInvalidURL) {
+		t.Errorf("Cover(\"\") err = %v, want invalid_url", err)
+	}
+}
