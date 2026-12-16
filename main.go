@@ -12,6 +12,14 @@
 //	             the API on 127.0.0.1:API_PORT (default 8081) and the web app
 //	             on PORT (default 8080), wired to each other over loopback.
 //
+//	hyllis backfill
+//	             One-off job, not a server: re-looks-up the books already in
+//	             the database and fills in what their shared row is missing
+//	             (internal/backfill). Needs the web app's DATABASE_URL and
+//	             API_URL and nothing of the API's: it calls the lookup API
+//	             over HTTP, exactly as the web app does. Flags: -dry-run,
+//	             -limit, -delay.
+//
 // In production they run as separate Fly apps (fly.toml for the web app,
 // fly.api.toml for the API): the web app holds the database credentials,
 // the API holds the Redis and Google Books ones, and neither has the other's.
@@ -20,6 +28,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -35,6 +44,7 @@ import (
 	"github.com/larskristianhaga/hyllis.no/internal/api"
 	"github.com/larskristianhaga/hyllis.no/internal/apiserver"
 	"github.com/larskristianhaga/hyllis.no/internal/auth"
+	"github.com/larskristianhaga/hyllis.no/internal/backfill"
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 	"github.com/larskristianhaga/hyllis.no/internal/db"
 	"github.com/larskristianhaga/hyllis.no/internal/library"
@@ -64,6 +74,16 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// backfill runs to completion and exits instead of listening, so it
+	// leaves the server plumbing below alone.
+	if mode == "backfill" {
+		if err := runBackfill(ctx, logger, os.Args[2:]); err != nil {
+			logger.Error("backfill failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	var (
 		servers []*http.Server
 		cleanup func()
@@ -85,7 +105,7 @@ func main() {
 			servers = append(servers, web...)
 		}
 	default:
-		err = fmt.Errorf("unknown mode %q (want api, web or nothing)", mode)
+		err = fmt.Errorf("unknown mode %q (want api, web, backfill or nothing)", mode)
 	}
 	if cleanup != nil {
 		defer cleanup()
@@ -271,4 +291,63 @@ func newISBNCache(ctx context.Context, logger *slog.Logger) (lookup.Cache, error
 	}
 
 	return lookup.NewRedisCache(client), nil
+}
+
+// runBackfill runs the one-off enrichment job over the books already in the
+// database (see internal/backfill). It needs the web app's two settings —
+// DATABASE_URL for the rows and API_URL for the lookups — and holds the
+// same two halves the scan path does: the shelf service for the writes and
+// the API client for the lookups. It deliberately does not run migrations:
+// the web app owns those, and a batch job has no business changing the
+// schema under it.
+func runBackfill(ctx context.Context, logger *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("backfill", flag.ContinueOnError)
+	dryRun := fs.Bool("dry-run", false, "look everything up and report what would change, without writing")
+	limit := fs.Int("limit", 0, "stop after this many lookups (0 = no limit)")
+	delay := fs.Duration("delay", backfill.DefaultDelay, "pause between lookups, to be kind to the providers")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		return errors.New("DATABASE_URL must be set in backfill mode")
+	}
+	apiURL := os.Getenv("API_URL")
+	if apiURL == "" {
+		return errors.New("API_URL must be set to the hyllis lookup API's base URL")
+	}
+
+	pool, err := db.NewPool(ctx, dsn)
+	if err != nil {
+		return fmt.Errorf("connect to database: %w", err)
+	}
+	defer func() {
+		if err := db.Close(pool); err != nil {
+			logger.Error("failed to close database pool", "error", err)
+		}
+	}()
+
+	log := logger.With("service", "backfill")
+	books, users, libraryRepo, shelfRepo := newRepositories(pool)
+	shelfSvc := shelf.NewService(books, libraryRepo, shelfRepo, users, log)
+	client := api.NewClient(apiURL)
+
+	// Fly stops an idle API machine; any request starts it again, and
+	// paying that wait once here beats having the first lookup time out.
+	if err := client.Warm(ctx); err != nil {
+		log.Warn("could not reach the lookup API before starting", "url", apiURL, "error", err)
+	}
+
+	res, runErr := backfill.Run(ctx, books, client, shelfSvc, log, backfill.Options{
+		DryRun: *dryRun,
+		Limit:  *limit,
+		Delay:  *delay,
+	})
+	log.Info("backfill summary",
+		"books", res.Scanned, "candidates", res.Candidates, "looked_up", res.LookedUp,
+		"enriched", res.Enriched, "unchanged", res.Unchanged, "not_found", res.NotFound,
+		"failed", res.Failed, "replaced_manual", res.Replaced, "fields", res.Fields,
+		"dry_run", *dryRun)
+	return runErr
 }
