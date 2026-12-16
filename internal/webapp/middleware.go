@@ -9,8 +9,8 @@ import (
 // contentSecurityPolicy locks the app down to its own origin. Exceptions:
 //   - style-src allows 'unsafe-inline' because html5-qrcode and htmx inject
 //     inline styles.
-//   - img-src allows any https host because book covers come from the
-//     external metadata sources (Google Books, Open Library, NB, ...).
+//   - img-src is our own origin only: book covers are relayed through
+//     /covers (see covers.go) rather than hotlinked from the providers.
 //   - media-src/img-src allow blob:/data: for the camera preview.
 //
 // Every script is our own: htmx and html5-qrcode are vendored under
@@ -19,7 +19,7 @@ import (
 const contentSecurityPolicy = "default-src 'self'; " +
 	"script-src 'self'; " +
 	"style-src 'self' 'unsafe-inline'; " +
-	"img-src 'self' https: data: blob:; " +
+	"img-src 'self' data: blob:; " +
 	"media-src 'self' blob:; " +
 	"connect-src 'self'; " +
 	"object-src 'none'; " +

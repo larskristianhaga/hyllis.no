@@ -17,13 +17,13 @@ Man søker/filtrerer senere i eget bibliotek. Støtter norske og engelske bøker
 
 - **To tjenester, én binær:** systemet er delt i en **web-app** (som eier bokhylla) og et **oppslags-API** (som kun slår opp ISBN-er), som deployes som to separate Fly-apper fra samme Docker-image. Ett entrypoint: `main.go` i repo-roten, modus velges med første argument (`run-app web` / `run-app api`; uten argument kjøres begge i samme prosess for lokal utvikling og `docker run`). Legg ikke en ny `cmd/server/main.go` tilbake – den er fjernet med vilje for å unngå duplikat-drift
   - **Web-app** (`internal/webapp` + `internal/shelf`, Fly-app `hyllis`, `fly.toml`): HTMX-sider, statiske filer, Supabase-innloggingen (cookies) og **hele bokhylla**. Eier Postgres (og kjører migrasjonene) og all forretningslogikk for brukerdata: eierskap, duplikat-regler, søk/sortering/paging, validering, profilspeil. Logikken ligger i `internal/shelf.Service`, som tar bruker-id fra den verifiserte sesjonen (`auth.Claims.UserID`) – aldri fra request-input. Har ingen Redis-/Google Books-credentials
-  - **Oppslags-API** (`internal/apiserver`, Fly-app `hyllis-api`, `fly.api.toml`): eier Redis og de eksterne ISBN-oppslagene, **ingenting annet** – ingen database, ingen brukerdata. **Offentlig og åpent for alle uten innlogging** (bestemt av bruker 2026-12-14): `https://hyllis-api.fly.dev`, ingen token-krav. Web-appen når det privat via Flycast (`http://hyllis-api.flycast`). Legg ikke inn auth eller fjern de offentlige IP-ene uten å spørre bruker
-  - **Kontrakt** (`internal/api`): feilformat, feilkoder og `Client.Lookup`. Web-appen skal aldri importere `internal/lookup` eller Redis-kode – oppslag går kun via `internal/api`. API-et skal aldri importere `internal/db`, `internal/shelf` eller repoene
+  - **Oppslags-API** (`internal/apiserver`, Fly-app `hyllis-api`, `fly.api.toml`): eier Redis, de eksterne ISBN-oppslagene og omslagshentingen (`internal/cover`), **ingenting annet** – ingen database, ingen brukerdata. **Offentlig og åpent for alle uten innlogging** (bestemt av bruker 2026-12-14): `https://hyllis-api.fly.dev`, ingen token-krav. Web-appen når det privat via Flycast (`http://hyllis-api.flycast`). Legg ikke inn auth eller fjern de offentlige IP-ene uten å spørre bruker
+  - **Kontrakt** (`internal/api`): feilformat, feilkoder, `api.Image` og `Client.Lookup`/`Client.Cover`. Web-appen skal aldri importere `internal/lookup`, `internal/cover` eller Redis-kode – oppslag og omslag går kun via `internal/api`. API-et skal aldri importere `internal/db`, `internal/shelf` eller repoene
 - **Frontend:** Go + HTMX (server-rendret HTML, ingen separat JS-frontend-rammeverk), kamera i nettleser for skanning
 - **Database:** PostgreSQL (Supabase), aksessert via **Bun ORM** (`github.com/uptrace/bun` + `pgdialect`) i `internal/db`, over `pgx/v5`s `database/sql`-adapter. Poolen kjøres med `pgx.QueryExecModeSimpleProtocol` – kreves fordi Supabase sin pooler (PgBouncer, transaction mode) ikke støtter prepared statements. Domenetyper (`book.Book`, `library.Entry`, `user.User`) er fri for ORM-tags; hver repo-fil har egne private `*Model`-structs med `bun:"..."`-tags og mapping til/fra domenetypen
 - **Migrasjoner:** `bun/migrate`, filene ligger i `migrations/*.sql` og embedes i binæren via `//go:embed` (`migrations/migrations.go`) – nødvendig fordi distroless-sluttlaget i Dockerfilen kun kopierer den kompilerte binæren, ikke `migrations/`-mappen. `internal/db.RunMigrations(ctx, db)` kjører alle uapplied migrasjoner og er trygg å kalle på hver oppstart (no-op når alt er applied)
 - **Auth:** Supabase Auth
-- **Cache:** Redis (Fly Redis / Upstash) – kun for eksterne ISBN-oppslag, ikke for brukerdata
+- **Cache:** Redis (Fly Redis / Upstash) – kun for eksterne ISBN-oppslag (`isbn:v4:`) og hentede omslagsbilder (`cover:v1:`), ikke for brukerdata
 
 To klart adskilte datalag:
 
@@ -78,6 +78,7 @@ Bestemt av bruker 2026-12-15: når et oppslag finner noe den delte `books`-raden
 ### Oppslags-API (`internal/apiserver`, JSON, offentlig, ingen auth)
 
 - `GET /v1/lookup/{isbn}` – cache → eksterne API-er, **lagrer ingenting**. Svaret er en `book.Book` med `sources` (felt → kilde). 404 `not_found` når alle kilder bommer, 400 `invalid_isbn` ved ugyldig ISBN. **Eneste endepunkt som snakker med eksterne tjenester**, og eneste `/v1`-endepunkt
+- `GET /v1/cover?url=<omslags-URL>` – henter bildet fra kilden som hoster det og svarer med bytene (`internal/cover`). Cachet i Redis: treff 30 dager, bom 24 t. **Lagrer ingenting i databasen**, og er sammen med `/v1/lookup` det eneste som snakker med eksterne tjenester
 - `GET /health`
 - Feil er `{"code": "...", "message": "..."}` med kodene i `internal/api`
 
@@ -90,6 +91,7 @@ All bokhylle-logikk kjøres i prosess via `internal/shelf.Service` mot Postgres;
 - `POST /books/confirm`, `POST /books/manual` (`kilde: manual`) → `shelf.Add` (returnerer eksisterende oppføring ved duplikat)
 - `GET /library` (alias `GET /books`), `GET /books/search` (htmx-partial) → `shelf.List` (`PerPage: -1` = alt, brukes av CSV-eksport). Query-parametre: `q`, `field`, `status`, `sort`, `page` – alle bæres videre i paging-URL-en
 - `GET|PATCH|DELETE /books/{id}` – `id` er library entry-id, aldri `books.id`. Andres oppføringer gir 404. DELETE svarer 204 + `HX-Redirect: /library` ved htmx-kall, men med `?from=scan` ("Angre" i skanneloggen) svarer den med raden i fjernet-tilstand i stedet
+- `GET /covers?url=…` – reléet som gjør at **ingen `<img>` peker på en bokhandel**. Nettleseren spør hyllis, hyllis spør oppslags-API-et, API-et spør kilden. Web-appen ringer aldri ut selv. Feiler noe, svarer den med en nøytral plassholder-SVG og status 200 – et ødelagt bilde midt i bokhylla er verre enn et tomt felt. CSP-en er derfor `img-src 'self'`; legg ikke `https:` tilbake, og pek ikke en mal rett på `cover_url` (bruk `{{cover …}}`)
 - `GET /library/export.csv`, `POST /library/import` – CSV-formatet håndteres i web-appen; import (maks 5000) bruker kun data fra fila, ingen oppslag
 - `GET /shelves` – hyllesiden: hver hylle tegnet som server-rendret SVG (én `rect` per bokrygg) pluss bøkene som ikke står i noen hylle. `POST /shelves`, `PATCH|DELETE /shelves/{id}`, `POST /shelves/{id}/books` (sett bok bakerst), `DELETE /shelves/{id}/books/{entryId}` (ta ut), `POST /shelves/{id}/books/{entryId}/move` (`dir=left|right`). Alle mutasjonene svarer med hele `shelves-board`-partialen, så siden aldri kommer ut av synk med databasen. Ren HTMX, ingen ny JS
 
@@ -97,7 +99,7 @@ All bokhylle-logikk kjøres i prosess via `internal/shelf.Service` mot Postgres;
 
 Autentisering skjer via Supabase Auth (se eget avsnitt) – ingen egne `/auth/*`-endepunkter i Go-backend.
 
-Viktig prinsipp: lookup er den eneste operasjonen som snakker med eksterne tjenester. Alt søk i egen bokhylle skal være rent lokalt mot Postgres og dermed alltid raskt, uavhengig av bibliotekstørrelse.
+Viktig prinsipp: oppslag og omslagshenting er de eneste operasjonene som snakker med eksterne tjenester, og begge bor i oppslags-API-et. Alt søk i egen bokhylle skal være rent lokalt mot Postgres og dermed alltid raskt, uavhengig av bibliotekstørrelse.
 
 ## Søk og filtrering i eget bibliotek
 
@@ -123,7 +125,7 @@ Målet er å kunne arrangere bøkene så hylla blir fin å se på – farge- og 
 
 - **Geometri** (`internal/book/dimensions.go`): `SpineMM()` er estimert fra sidetallet (≈0,055 mm per side + 3 mm perm, 6 mm for innbundet/kartonert, klemt til 8–70 mm). `HeightMM()` slår opp innbindingen i `formatHeightMM` (pocket 180, heftet 205, spiral 210, fleksibind 215, kartonert 220, innbundet 230 mm); uten kjent innbinding brukes `DefaultHeightMM` (210). Dikt ikke opp høydevariasjon for bøker uten innbinding – et flatt parti skal bety «vi vet ikke», ikke noe annet
 - **Innbinding, bakside og kategorier kommer fra ARK** (`internal/lookup/ark.go`), som er den eneste kilden som har dem: `formats` (`Pocket`/`Heftet`/`Innbundet`, normalisert i `internal/book/format.go`), `images` (`default-*` er forsiden, `backcover-*` baksiden – ca. 60 % av bøkene har den, og ingen har ryggbilde) og `groups` (kategoritreet, flatet ut bredest først; roten «Bøker» droppes, og navn på samme dybde sorteres alfabetisk fordi ARK returnerer dem i tilfeldig rekkefølge). Kategoriene lagres som ARKs egne ord – kartlegging til «sjanger» hører hjemme der hyller arrangeres, ikke i oppslaget
-- **Farge:** ikke implementert. Planen er å trekke dominantfarger ut av omslagsbildene i `internal/lookup` (oppslags-API-et eier eksterne kall), cache dem i Redis med bumpet nøkkelversjon, og la web-appen kun få ferdige hex/HSL-verdier. Omslaget er som regel ett sammenhengende trykk rundt forside, rygg og bakside, så `cover_url` + `back_cover_url` sammen er det som skal gi ryggfargen – er de enige, er ryggen nesten sikkert den fargen
+- **Farge:** ikke implementert. Planen er å trekke dominantfarger ut av omslagsbildene i oppslags-API-et (som eier eksterne kall), cache dem i Redis med bumpet nøkkelversjon, og la web-appen kun få ferdige hex/HSL-verdier. Halve jobben er gjort: `internal/cover` laster allerede ned og cacher bildebytene, så fargeuttrekket kan gjenbruke den hentingen i stedet for å laste ned omslagene en gang til. Omslaget er som regel ett sammenhengende trykk rundt forside, rygg og bakside, så `cover_url` + `back_cover_url` sammen er det som skal gi ryggfargen – er de enige, er ryggen nesten sikkert den fargen
 - **Arrangering:** ikke implementert. Tanken er en avhengighetsfri `internal/arrange` med en scorefunksjon (fargeflyt, silhuett, straff for naboer som er både like i farge og like høye, sjangersamhold) framfor én fast sortering
 
 ## Frontend-regler

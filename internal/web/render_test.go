@@ -43,6 +43,21 @@ func TestIsActive(t *testing.T) {
 	}
 }
 
+func TestCoverURL(t *testing.T) {
+	if got := coverURL(""); got != "" {
+		t.Errorf("coverURL(\"\") = %q, want empty", got)
+	}
+	if got := coverURL("   "); got != "" {
+		t.Errorf("coverURL(blank) = %q, want empty", got)
+	}
+	// http is upgraded before relaying, and the whole URL is one escaped
+	// query value so a cover link with its own query survives.
+	want := "/covers?url=https%3A%2F%2Fbooks.google.com%2Fx.jpg%3Fid%3D1%26zoom%3D2"
+	if got := coverURL("http://books.google.com/x.jpg?id=1&zoom=2"); got != want {
+		t.Errorf("coverURL = %q, want %q", got, want)
+	}
+}
+
 func TestHTTPSURL(t *testing.T) {
 	if got, want := httpsURL("http://books.google.com/x.jpg"), "https://books.google.com/x.jpg"; got != want {
 		t.Errorf("httpsURL = %q, want %q", got, want)
@@ -140,7 +155,9 @@ func TestTemplatesParseAndRender(t *testing.T) {
 	for _, want := range []string{
 		"Gyldendal", "1890", "Norsk (bokmål)", "240", "Innbundet",
 		"9788202000001", "Nasjonalbiblioteket", "Skjønnlitteratur",
-		"Klassikere", "https://example.com/b.jpg", "Baksiden",
+		"Klassikere", "Baksiden",
+		// Covers go through our own origin, never straight to the provider.
+		"/covers?url=https%3A%2F%2Fexample.com%2Fb.jpg",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("book-detail missing %q", want)

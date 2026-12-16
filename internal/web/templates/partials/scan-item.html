@@ -6,7 +6,7 @@
 <div class="scan-item__body scan-item--{{.State}}" data-state="{{.State}}" data-isbn="{{.ISBN}}"{{with .Book}} data-title="{{.Title}}"{{end}}>
   {{if and .Book (ne .State "not_found")}}
   <div class="scan-item__cover" aria-hidden="true">
-    {{if .Book.CoverURL}}<img src="{{https .Book.CoverURL}}" alt="" width="48" height="64" loading="lazy" decoding="async" referrerpolicy="no-referrer">{{else}}{{initial .Book.Title}}{{end}}
+    {{if .Book.CoverURL}}<img src="{{cover .Book.CoverURL}}" alt="" width="48" height="64" loading="lazy" decoding="async" referrerpolicy="no-referrer">{{else}}{{initial .Book.Title}}{{end}}
   </div>
   {{else}}
   <div class="scan-item__cover scan-item__cover--empty" aria-hidden="true">{{if eq .State "error"}}!{{else}}?{{end}}</div>

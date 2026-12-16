@@ -8,14 +8,14 @@
   <div class="book-detail__covers">
     {{if .CoverURL}}
     <div class="book-detail__cover">
-      <img src="{{https .CoverURL}}" alt="Omslag til {{.Title}}" width="240" height="320" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+      <img src="{{cover .CoverURL}}" alt="Omslag til {{.Title}}" width="240" height="320" loading="lazy" decoding="async" referrerpolicy="no-referrer">
     </div>
     {{else}}
     <div class="book-detail__cover" aria-hidden="true">{{initial .Title}}</div>
     {{end}}
     {{if .BackCoverURL}}
     <div class="book-detail__cover book-detail__cover--back">
-      <img src="{{https .BackCoverURL}}" alt="Baksiden av {{.Title}}" width="240" height="320" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+      <img src="{{cover .BackCoverURL}}" alt="Baksiden av {{.Title}}" width="240" height="320" loading="lazy" decoding="async" referrerpolicy="no-referrer">
       <p class="book-detail__cover-caption">Baksiden</p>
     </div>
     {{end}}

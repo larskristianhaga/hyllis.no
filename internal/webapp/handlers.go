@@ -24,6 +24,9 @@ import (
 // route to the external book providers; it saves nothing.
 type LookupAPI interface {
 	Lookup(ctx context.Context, isbn string) (*book.Book, error)
+	// Cover fetches a book cover image from the provider hosting it, so
+	// the browser never connects to one (see covers.go).
+	Cover(ctx context.Context, rawURL string) (*api.Image, error)
 	// Warm wakes the API (GET /health) without waiting on a lookup.
 	Warm(ctx context.Context) error
 }

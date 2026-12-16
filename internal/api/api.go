@@ -15,6 +15,7 @@ import "fmt"
 const (
 	CodeNotFound    = "not_found"
 	CodeInvalidISBN = "invalid_isbn"
+	CodeInvalidURL  = "invalid_url"
 	CodeInternal    = "internal"
 )
 
@@ -29,6 +30,17 @@ type Error struct {
 
 func (e *Error) Error() string {
 	return fmt.Sprintf("api: %d %s: %s", e.Status, e.Code, e.Message)
+}
+
+// Image is a book cover the lookup API fetched on the browser's behalf
+// (GET /v1/cover). It is part of the contract rather than the fetching
+// code's own type so the web app can relay a cover without importing
+// internal/cover, which owns Redis and the outbound HTTP.
+type Image struct {
+	// ContentType is the image media type, always one of the raster types
+	// the API allows (never image/svg+xml, which can carry script).
+	ContentType string
+	Data        []byte
 }
 
 // IsCode reports whether err is an *Error with the given code.

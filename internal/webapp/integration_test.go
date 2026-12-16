@@ -20,6 +20,7 @@ import (
 	"github.com/larskristianhaga/hyllis.no/internal/apiserver"
 	"github.com/larskristianhaga/hyllis.no/internal/auth"
 	"github.com/larskristianhaga/hyllis.no/internal/book"
+	"github.com/larskristianhaga/hyllis.no/internal/cover"
 	"github.com/larskristianhaga/hyllis.no/internal/library"
 	"github.com/larskristianhaga/hyllis.no/internal/lookup"
 	"github.com/larskristianhaga/hyllis.no/internal/shelf"
@@ -208,6 +209,10 @@ func (warmSpy) Lookup(context.Context, string) (*book.Book, error) {
 	return nil, errors.New("not used")
 }
 
+func (warmSpy) Cover(context.Context, string) (*api.Image, error) {
+	return nil, errors.New("not used")
+}
+
 func (s warmSpy) Warm(context.Context) error {
 	s.warmed <- struct{}{}
 	return nil
@@ -385,5 +390,78 @@ func TestUnknownPathIs404(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), tt.wantBody) {
 			t.Errorf("%s %s body missing %q", tt.method, tt.path, tt.wantBody)
 		}
+	}
+}
+
+// fakeCovers stands in for internal/cover in the API: it answers for one
+// URL and nothing else, so the relay can be exercised without reaching a
+// real provider.
+type fakeCovers struct{ calls int }
+
+func (f *fakeCovers) Fetch(_ context.Context, rawURL string) (*api.Image, error) {
+	f.calls++
+	switch rawURL {
+	case "https://provider.example/good.png":
+		return &api.Image{ContentType: "image/png", Data: []byte("\x89PNG-data")}, nil
+	case "https://provider.example/gone.png":
+		return nil, cover.ErrNotFound
+	default:
+		return nil, cover.ErrInvalidURL
+	}
+}
+
+// A cover must reach the browser from hyllis' own origin, relayed through
+// the lookup API — the browser must never connect to the bookshop.
+func TestCoverRelay(t *testing.T) {
+	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
+	covers := &fakeCovers{}
+	apiSrv := httptest.NewServer(apiserver.Handler(apiserver.Deps{
+		Lookup: stubResolver{},
+		Covers: covers,
+		Log:    discard,
+	}))
+	defer apiSrv.Close()
+
+	render, err := web.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shelfSvc := shelf.NewService(book.NewMemoryRepository(nil), library.NewMemoryRepository(), library.NewMemoryShelfRepository(), user.NewMemoryRepository(), discard)
+	h := newHandlers(render, shelfSvc, api.NewClient(apiSrv.URL), nil, discard)
+
+	rec := call(h.cover, "GET", "/covers?url=https%3A%2F%2Fprovider.example%2Fgood.png", nil, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("relay: %d", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "image/png" {
+		t.Errorf("content type = %q, want image/png", got)
+	}
+	if rec.Body.String() != "\x89PNG-data" {
+		t.Errorf("relayed body = %q", rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "max-age=") {
+		t.Errorf("a relayed cover should be cacheable, got %q", cc)
+	}
+
+	// Anything that fails answers with the placeholder, never an error:
+	// a broken-image icon in the middle of a bookshelf is worse than a
+	// blank panel.
+	for _, target := range []string{
+		"/covers?url=https%3A%2F%2Fprovider.example%2Fgone.png",
+		"/covers?url=https%3A%2F%2Fprovider.example%2Frefused.png",
+		"/covers",
+	} {
+		rec := call(h.cover, "GET", target, nil, "")
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s = %d, want 200 with the placeholder", target, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != "image/svg+xml" {
+			t.Errorf("%s content type = %q, want the placeholder", target, got)
+		}
+	}
+
+	// A missing URL must not cost a call to the API at all.
+	if covers.calls != 3 {
+		t.Errorf("API fetches = %d, want 3 (the empty url is answered locally)", covers.calls)
 	}
 }

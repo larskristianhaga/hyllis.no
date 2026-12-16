@@ -41,6 +41,47 @@ func (c *Client) Lookup(ctx context.Context, isbn string) (*book.Book, error) {
 	return &b, c.do(ctx, http.MethodGet, "/v1/lookup/"+url.PathEscape(isbn), nil, &b)
 }
 
+// coverMaxBytes bounds a relayed cover, matching the API's own cap. A
+// truthful Content-Length is not something to rely on, so the body is read
+// through a limit either way.
+const coverMaxBytes = 1 << 20
+
+// Cover fetches a book cover through the API (GET /v1/cover), which gets
+// it from the provider hosting it. It exists so the web app can serve
+// covers from its own origin without ever connecting to a bookshop: the
+// browser asks hyllis, hyllis asks the API, the API asks the provider.
+//
+// It returns an *Error with CodeNotFound when there is no image there, and
+// with CodeInvalidURL when the URL is one the API refuses to fetch.
+func (c *Client) Cover(ctx context.Context, rawURL string) (*Image, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/cover?url="+url.QueryEscape(rawURL), nil)
+	if err != nil {
+		return nil, fmt.Errorf("api: build request: %w", err)
+	}
+	req.Header.Set("Accept", "image/*")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("api: GET /v1/cover: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 300 {
+		apiErr := &Error{Status: resp.StatusCode}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(apiErr); err != nil || apiErr.Code == "" {
+			apiErr.Code = CodeInternal
+			apiErr.Message = http.StatusText(resp.StatusCode)
+		}
+		return nil, apiErr
+	}
+
+	data, err := io.ReadAll(io.LimitReader(resp.Body, coverMaxBytes))
+	if err != nil {
+		return nil, fmt.Errorf("api: read cover: %w", err)
+	}
+	return &Image{ContentType: resp.Header.Get("Content-Type"), Data: data}, nil
+}
+
 // Warm sends an unauthenticated GET /health so a stopped API machine is
 // started before the user's first lookup. Fly's proxy starts a stopped
 // machine on any request, so the response itself does not matter. It

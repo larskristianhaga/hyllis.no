@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/larskristianhaga/hyllis.no/internal/auth"
@@ -95,6 +96,18 @@ func httpsURL(u string) string {
 	return u
 }
 
+// coverURL turns a provider's cover link into one on our own origin, which
+// relays the image (webapp.cover → the lookup API → the provider). No
+// <img> may point straight at a bookshop: that would tell nine of them the
+// time, the IP and the exact book of everyone looking at their own shelf,
+// and the CSP (img-src 'self') blocks it anyway.
+func coverURL(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	return "/covers?url=" + url.QueryEscape(httpsURL(raw))
+}
+
 // assetVersion hashes every embedded static file so asset URLs change
 // exactly when their content does (and can then be cached "immutable").
 func assetVersion() string {
@@ -122,7 +135,7 @@ func newFuncMap(version string) template.FuncMap {
 		"languageLabel": languageLabel,
 		"statusLabel":   statusLabel,
 		"isActive":      isActive,
-		"https":         httpsURL,
+		"cover":         coverURL,
 		// asset returns a cache-busted /static URL, e.g.
 		// {{asset "css/styles.css"}} -> /static/css/styles.css?v=<hash>.
 		"asset": func(path string) string {

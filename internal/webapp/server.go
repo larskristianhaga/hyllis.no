@@ -48,6 +48,10 @@ func New(addr string, render *web.Renderer, shelfSvc *shelf.Service, lookupAPI L
 
 	// Everything that reads/writes a user's own library requires a valid
 	// session.
+	// Cover images are relayed through our own origin (covers.go). Behind
+	// the session like everything else: covers only appear on a logged-in
+	// visitor's pages, so there is no reason to relay for anyone else.
+	mux.Handle("GET /covers", requireAuth(http.HandlerFunc(h.cover)))
 	mux.Handle("GET /scan", requireAuth(http.HandlerFunc(h.scanPage)))
 	mux.Handle("GET /library", requireAuth(http.HandlerFunc(h.libraryPage)))
 	// GET /books is an alias of /library's handler.
