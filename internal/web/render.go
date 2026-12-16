@@ -32,6 +32,7 @@ var pageNames = []string{
 	"book_detail",
 	"login",
 	"register",
+	"admin",
 }
 
 // pageTitles are the per-page <title>s (before the " – hyllis" suffix).
@@ -42,6 +43,7 @@ var pageTitles = map[string]string{
 	"shelves":  "Bokhyller",
 	"login":    "Logg inn",
 	"register": "Registrer deg",
+	"admin":    "Admin",
 }
 
 // Titled can be implemented by a page's data to override pageTitles, e.g.

@@ -23,6 +23,7 @@ package backfill
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -30,10 +31,10 @@ import (
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 )
 
-// Books reads the shared book rows. It is the slice of book.Repository the
-// backfill needs.
+// Books reads the shared book rows. shelf.Service satisfies it, and
+// satisfies Enricher too, so one object covers both halves of a run.
 type Books interface {
-	List(ctx context.Context) ([]*book.Book, error)
+	AllBooks(ctx context.Context) ([]*book.Book, error)
 }
 
 // Lookups resolves an ISBN through the lookup API's cache → providers
@@ -56,6 +57,12 @@ type Options struct {
 	// Limit stops after looking up this many books. 0 means no limit.
 	// Useful for trying the job on a handful of rows first.
 	Limit int
+	// Progress, when set, is called after each book with the counts so
+	// far. It is how a caller watching a run (the admin page) shows what
+	// is happening without waiting for the end. It is called from the
+	// goroutine running the walk, one at a time, and is given its own
+	// copy, so it may be read from elsewhere.
+	Progress func(Result)
 	// All looks every book up again instead of only the ones a lookup
 	// could still improve. It is how a full resync is asked for: after
 	// the cache's key version is bumped, every lookup goes back out to
@@ -115,7 +122,7 @@ func Run(ctx context.Context, books Books, lookups Lookups, enricher Enricher, l
 	}
 	res := &Result{Fields: map[string]int{}}
 
-	all, err := books.List(ctx)
+	all, err := books.AllBooks(ctx)
 	if err != nil {
 		return res, err
 	}
@@ -147,8 +154,10 @@ func Run(ctx context.Context, books Books, lookups Lookups, enricher Enricher, l
 		}
 		res.LookedUp++
 		if err := one(ctx, lookups, enricher, log, opts, stored, res); err != nil {
+			report(opts, res)
 			return res, err
 		}
+		report(opts, res)
 	}
 
 	log.Info("backfill: done",
@@ -156,6 +165,18 @@ func Run(ctx context.Context, books Books, lookups Lookups, enricher Enricher, l
 		"not_found", res.NotFound, "failed", res.Failed, "replaced_manual", res.Replaced,
 		"dry_run", opts.DryRun)
 	return res, nil
+}
+
+// report hands the counts so far to a watching caller, as a copy: Result
+// carries a map, so passing it as it stands would let the caller read it
+// while the walk writes to it.
+func report(opts Options, res *Result) {
+	if opts.Progress == nil {
+		return
+	}
+	snapshot := *res
+	snapshot.Fields = maps.Clone(res.Fields)
+	opts.Progress(snapshot)
 }
 
 // worthALookup reports whether a fresh lookup could still improve b.

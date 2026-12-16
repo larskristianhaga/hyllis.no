@@ -26,7 +26,7 @@ type fakeBooks struct {
 	err   error
 }
 
-func (f *fakeBooks) List(context.Context) ([]*book.Book, error) {
+func (f *fakeBooks) AllBooks(context.Context) ([]*book.Book, error) {
 	if f.err != nil {
 		return nil, f.err
 	}

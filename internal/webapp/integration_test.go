@@ -65,7 +65,15 @@ func newStack(t *testing.T) *handlers {
 		t.Fatal(err)
 	}
 	shelfSvc := shelf.NewService(book.NewMemoryRepository(nil), library.NewMemoryRepository(), library.NewMemoryShelfRepository(), user.NewMemoryRepository(), discard)
-	return newHandlers(render, shelfSvc, api.NewClient(srv.URL), nil, discard)
+	return newHandlers(render, shelfSvc, api.NewClient(srv.URL), nil, nil, discard)
+}
+
+// newAdminStack is newStack with u1@example.com on the admin allowlist.
+func newAdminStack(t *testing.T) *handlers {
+	t.Helper()
+	h := newStack(t)
+	h.admins = ParseAdmins("U1@Example.com")
+	return h
 }
 
 // call runs handler h for an authenticated request.

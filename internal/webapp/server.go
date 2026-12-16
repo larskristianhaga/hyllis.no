@@ -22,8 +22,8 @@ import (
 // verifier/authClient drive the Supabase Auth session: verifier validates
 // access tokens (see auth.Middleware), authClient issues/refreshes/revokes
 // them and backs the login/register/logout handlers.
-func New(addr string, render *web.Renderer, shelfSvc *shelf.Service, lookupAPI LookupAPI, verifier *auth.Verifier, authClient *auth.Client, log *slog.Logger) *http.Server {
-	h := newHandlers(render, shelfSvc, lookupAPI, authClient, log)
+func New(addr string, render *web.Renderer, shelfSvc *shelf.Service, lookupAPI LookupAPI, verifier *auth.Verifier, authClient *auth.Client, admins Admins, log *slog.Logger) *http.Server {
+	h := newHandlers(render, shelfSvc, lookupAPI, authClient, admins, log)
 	requireAuth := auth.Middleware(verifier, authClient)
 	optionalAuth := auth.Optional(verifier, authClient)
 
@@ -64,6 +64,14 @@ func New(addr string, render *web.Renderer, shelfSvc *shelf.Service, lookupAPI L
 	mux.Handle("POST /shelves/{id}/books/{entryId}/move", requireAuth(http.HandlerFunc(h.shelfMove)))
 	mux.Handle("GET /library/export.csv", requireAuth(http.HandlerFunc(h.libraryExport)))
 	mux.Handle("POST /library/import", requireAuth(http.HandlerFunc(h.libraryImport)))
+
+	// /admin writes to the books table every user shares, so it needs a
+	// valid session AND an address on the ADMIN_EMAILS allowlist. To
+	// everyone else these routes answer 404, as if they weren't here.
+	mux.Handle("GET /admin", requireAuth(h.requireAdmin(h.adminPage)))
+	mux.Handle("GET /admin/backfill", requireAuth(h.requireAdmin(h.adminBackfillStatus)))
+	mux.Handle("POST /admin/backfill", requireAuth(h.requireAdmin(h.adminBackfill)))
+	mux.Handle("POST /admin/backfill/stop", requireAuth(h.requireAdmin(h.adminBackfillStop)))
 
 	return &http.Server{
 		Addr:              addr,

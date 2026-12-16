@@ -110,6 +110,15 @@ All bokhylle-logikk kjøres i prosess via `internal/shelf.Service` mot Postgres;
 - `GET /library/export.csv`, `POST /library/import` – CSV-formatet håndteres i web-appen; import (maks 5000) bruker kun data fra fila, ingen oppslag
 - `GET /shelves` – hyllesiden: hver hylle tegnet som server-rendret SVG (én `rect` per bokrygg) pluss bøkene som ikke står i noen hylle. `POST /shelves`, `PATCH|DELETE /shelves/{id}`, `POST /shelves/{id}/books` (sett bok bakerst), `DELETE /shelves/{id}/books/{entryId}` (ta ut), `POST /shelves/{id}/books/{entryId}/move` (`dir=left|right`). Alle mutasjonene svarer med hele `shelves-board`-partialen, så siden aldri kommer ut av synk med databasen. Ren HTMX, ingen ny JS
 
+#### Admin-siden (`/admin`)
+
+Etterfyllingen (`run-app backfill`) finnes også som en side i web-appen, så den kan kjøres uten at noen har `DATABASE_URL` i hendene (bestemt av bruker 2026-12-16).
+
+- `GET /admin` – skjema med de samme valgene som flaggene: tørrkjøring (standard på), alle bøker (full resynk), stopp etter N, pause mellom oppslag. `POST /admin/backfill` starter, `POST /admin/backfill/stop` avbryter, `GET /admin/backfill` er statusfragmentet siden poller hvert 2. sekund mens det går
+- **Hvem slipper inn:** `ADMIN_EMAILS` på `hyllis`-appen, sjekket mot `email`-claimet i det Supabase-signerte tokenet. Variabelen er tom → ingen er admin og alle fire rutene svarer **404** (ikke 403 – siden skal ikke engang se ut til å finnes). Legg ikke inn en rolle eller et flagg brukere kan skaffe seg selv
+- **Én kjøring om gangen**, tilstanden ligger i minnet på maskinen som startet den. Kjøringen lever videre etter requesten (`context.WithoutCancel`), men ikke etter en omstart av maskinen – det som allerede er skrevet står, og alt arbeidet er idempotent, så den kan bare startes på nytt
+- Siden har ingen egne skriveregler: den kaller `backfill.Run` med `shelf.Service` som både `Books` og `Enricher`, nøyaktig som `main.go` gjør. `backfill.Options.Progress` er callbacken som mater statusfragmentet
+
 Autentisering skjer via Supabase Auth (se eget avsnitt) – ingen egne `/auth/*`-endepunkter i Go-backend.
 
 Viktig prinsipp: lookup er den eneste operasjonen som snakker med eksterne tjenester. Alt søk i egen bokhylle skal være rent lokalt mot Postgres og dermed alltid raskt, uavhengig av bibliotekstørrelse.
@@ -156,7 +165,7 @@ Målet er å kunne arrangere bøkene så hylla blir fin å se på – farge- og 
 
 Secrets i Fly.io, fordelt på de to appene – ingen av dem skal ha den andres:
 
-- **`hyllis` (web):** `DATABASE_URL` (Supabase Postgres), `SUPABASE_URL` / `SUPABASE_ANON_KEY` (login/refresh/JWKS). `API_URL` står som vanlig env i `fly.toml`. Skal **ikke** ha `REDIS_URL`, `GOOGLE_BOOKS_API_KEY`, `BOKTYVEN_API_KEY` eller `SUPABASE_SERVICE_ROLE_KEY`
+- **`hyllis` (web):** `DATABASE_URL` (Supabase Postgres), `SUPABASE_URL` / `SUPABASE_ANON_KEY` (login/refresh/JWKS), `ADMIN_EMAILS` (kommaseparert liste over e-postadresser som slipper inn på `/admin`; uten den finnes ikke siden for noen). `API_URL` står som vanlig env i `fly.toml`. Skal **ikke** ha `REDIS_URL`, `GOOGLE_BOOKS_API_KEY`, `BOKTYVEN_API_KEY` eller `SUPABASE_SERVICE_ROLE_KEY`
 - **`hyllis-api` (oppslag):** `REDIS_URL` (Fly Redis/Upstash), `GOOGLE_BOOKS_API_KEY` (server-side kun), `BOKTYVEN_API_KEY` (token til Boktyven-API-et; valgfri, uten den hoppes Boktyven over). Skal **ikke** ha `DATABASE_URL` eller Supabase-secrets
 - `PORT` (web 8080, API 8081), og i kombinert lokal modus `API_PORT` (default 8081, kun loopback)
 

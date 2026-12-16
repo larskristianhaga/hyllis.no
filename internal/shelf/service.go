@@ -136,6 +136,15 @@ func (s *Service) Enrich(ctx context.Context, found book.Book) (*book.Book, erro
 	return stored, nil
 }
 
+// AllBooks returns every shared book row. It is the one read in this
+// service that is not scoped to a user, because the books table is shared
+// by all of them: it backs the backfill job, which re-resolves rows that
+// are missing something. Nothing user-facing should call it — a user's own
+// shelf is List.
+func (s *Service) AllBooks(ctx context.Context) ([]*book.Book, error) {
+	return s.books.List(ctx)
+}
+
 // Add validates req and adds it to userID's library, or returns their
 // existing entry with Existed=true if they already have the book.
 func (s *Service) Add(ctx context.Context, userID string, req AddRequest) (*AddResult, error) {

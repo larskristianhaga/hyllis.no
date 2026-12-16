@@ -1,11 +1,13 @@
 package webapp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +43,22 @@ type handlers struct {
 	lookup LookupAPI
 	auth   *auth.Client
 	log    *slog.Logger
+	// admins is who may reach /admin; runner holds the one backfill run
+	// the web app will do at a time (see admin.go).
+	admins Admins
+	runner *adminRunner
+}
+
+// sortFields orders the "this many rows gained this field" lines: the
+// commonest first, then by name, so polling the page doesn't reshuffle
+// them under the reader.
+func sortFields(f []adminField) {
+	slices.SortFunc(f, func(a, b adminField) int {
+		if c := cmp.Compare(b.Count, a.Count); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
 }
 
 // homeRecentLimit caps how many books the home page's "recently added"
@@ -135,8 +153,11 @@ type errorMessageData struct {
 	Message string
 }
 
-func newHandlers(render *web.Renderer, shelfSvc *shelf.Service, lookupAPI LookupAPI, authClient *auth.Client, log *slog.Logger) *handlers {
-	return &handlers{render: render, shelf: shelfSvc, lookup: lookupAPI, auth: authClient, log: log}
+func newHandlers(render *web.Renderer, shelfSvc *shelf.Service, lookupAPI LookupAPI, authClient *auth.Client, admins Admins, log *slog.Logger) *handlers {
+	return &handlers{
+		render: render, shelf: shelfSvc, lookup: lookupAPI, auth: authClient,
+		admins: admins, log: log, runner: &adminRunner{},
+	}
 }
 
 // userID is the logged-in user's id from their verified session. Every

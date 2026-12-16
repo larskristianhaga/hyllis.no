@@ -1,0 +1,47 @@
+{{define "admin-run"}}
+<div id="admin-run"
+     {{if .Running}}hx-get="/admin/backfill" hx-trigger="every 2s" hx-target="this" hx-swap="outerHTML"{{end}}>
+
+  {{if .Running}}
+    <p class="admin-state admin-state--running" role="status">
+      Kjører{{if .DryRun}} som tørrkjøring{{end}}{{if .All}}, alle bøker{{end}} – {{.Elapsed}}
+    </p>
+    <div class="admin-bar"><div class="admin-bar__fill" style="width: {{.Progress}}%"></div></div>
+    <form hx-post="/admin/backfill/stop" hx-target="#admin-run" hx-swap="outerHTML">
+      <button type="submit" class="btn btn-small">Stopp</button>
+    </form>
+  {{else if .Ran}}
+    {{if .Error}}
+      <div class="error-message" role="alert"><p>Kjøringen stoppet: {{.Error}}</p></div>
+    {{else if .Stopped}}
+      <p class="admin-state" role="status">Stoppet etter {{.Elapsed}}. Det som allerede var skrevet, står.</p>
+    {{else}}
+      <p class="admin-state admin-state--done" role="status">
+        Ferdig på {{.Elapsed}}{{if .DryRun}} – tørrkjøring, ingenting ble skrevet{{end}}
+      </p>
+    {{end}}
+  {{else}}
+    <p class="admin-state">Ingen kjøring ennå.</p>
+  {{end}}
+
+  {{if .Ran}}
+    <dl class="admin-counts">
+      <div><dt>Bøker</dt><dd>{{.Result.Scanned}}</dd></div>
+      <div><dt>Skal slås opp</dt><dd>{{.Result.Candidates}}</dd></div>
+      <div><dt>Slått opp</dt><dd>{{.Result.LookedUp}}</dd></div>
+      <div><dt>{{if .DryRun}}Ville endret{{else}}Endret{{end}}</dt><dd>{{.Result.Enriched}}</dd></div>
+      <div><dt>Uendret</dt><dd>{{.Result.Unchanged}}</dd></div>
+      <div><dt>Ingen kilde kjente</dt><dd>{{.Result.NotFound}}</dd></div>
+      <div><dt>Feilet</dt><dd>{{.Result.Failed}}</dd></div>
+      <div><dt>Håndskrevne erstattet</dt><dd>{{.Result.Replaced}}</dd></div>
+    </dl>
+
+    {{if .Fields}}
+      <h3>{{if .DryRun}}Felt som ville blitt fylt{{else}}Felt som ble fylt{{end}}</h3>
+      <ul class="admin-fields">
+        {{range .Fields}}<li><code>{{.Name}}</code> <span>{{.Count}}</span></li>{{end}}
+      </ul>
+    {{end}}
+  {{end}}
+</div>
+{{end}}

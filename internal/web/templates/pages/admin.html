@@ -1,0 +1,39 @@
+{{define "page"}}
+<h1>Admin</h1>
+
+<section class="card">
+  <h2>Etterfylling</h2>
+  <p class="admin-lead">
+    Går gjennom bøkene i databasen, slår opp ISBN-ene på nytt og fyller inn det
+    den delte raden mangler – innbinding, omslagsfarger, forlag, år. Den fyller
+    bare tomme felt; en verdi som allerede står der blir værende. Unntaket er en
+    håndskrevet rad, som erstattes av kildens data.
+  </p>
+
+  <form hx-post="/admin/backfill" hx-target="#admin-run" hx-swap="outerHTML" class="admin-form">
+    <label class="admin-check">
+      <input type="checkbox" name="dry_run" value="1" checked>
+      Tørrkjøring – slå opp alt og vis hva som ville endret seg, uten å skrive
+    </label>
+    <label class="admin-check">
+      <input type="checkbox" name="all" value="1">
+      Alle bøker, ikke bare de med hull (full resynk)
+    </label>
+
+    <div class="admin-row">
+      <span>
+        <label for="admin-limit">Stopp etter (0 = alle)</label>
+        <input id="admin-limit" name="limit" type="number" min="0" step="1" value="0">
+      </span>
+      <span>
+        <label for="admin-delay">Pause mellom oppslag (ms)</label>
+        <input id="admin-delay" name="delay_ms" type="number" min="100" max="10000" step="100" value="1000">
+      </span>
+    </div>
+
+    <button type="submit" class="btn btn-primary">Start</button>
+  </form>
+
+  {{template "admin-run" .}}
+</section>
+{{end}}

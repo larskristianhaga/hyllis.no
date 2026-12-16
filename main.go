@@ -229,7 +229,11 @@ func webServers(ctx context.Context, logger *slog.Logger, addr, apiURL string, r
 	log := logger.With("service", "web")
 	shelfSvc := shelf.NewService(books, libraryRepo, shelfRepo, users, log)
 
-	srv := webapp.New(addr, render, shelfSvc, api.NewClient(apiURL), verifier, authClient, log)
+	admins := webapp.AdminsFromEnv()
+	if len(admins) == 0 {
+		log.Warn("ADMIN_EMAILS not set: /admin is closed to everyone")
+	}
+	srv := webapp.New(addr, render, shelfSvc, api.NewClient(apiURL), verifier, authClient, admins, log)
 	return []*http.Server{srv}, closeDB, nil
 }
 
@@ -347,7 +351,7 @@ func runBackfill(ctx context.Context, logger *slog.Logger, args []string) error 
 		log.Warn("could not reach the lookup API before starting", "url", apiURL, "error", err)
 	}
 
-	res, runErr := backfill.Run(ctx, books, client, shelfSvc, log, backfill.Options{
+	res, runErr := backfill.Run(ctx, shelfSvc, client, shelfSvc, log, backfill.Options{
 		DryRun: *dryRun,
 		Limit:  *limit,
 		Delay:  *delay,
