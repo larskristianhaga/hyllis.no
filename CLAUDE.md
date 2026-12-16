@@ -127,7 +127,8 @@ Målet er å kunne arrangere bøkene så hylla blir fin å se på – farge- og 
 ## Frontend-regler
 
 - **HTMX + Go**: server-rendrer HTML-fragmenter fra Go, HTMX håndterer partial page updates. Ikke introduser React/Vue eller lignende SPA-rammeverk.
-- Strekkodeskanning: `BarcodeDetector` (nettleser-API) som primær, `zxing-js` som fallback for nettlesere uten native støtte. Skanning skjer client-side i vanlig JS (dette er det ene unntaket fra "ingen egen JS-frontend" – strekkodelesing krever kamera-tilgang i nettleseren)
+- Strekkodeskanning: `html5-qrcode` begrenset til EAN-13 (`internal/web/static/js/scanner.js`). Skanning skjer client-side i vanlig JS (dette er det ene unntaket fra "ingen egen JS-frontend" – strekkodelesing krever kamera-tilgang i nettleseren)
+- **Alle skript serveres fra vår egen origin.** htmx og html5-qrcode ligger under `internal/web/static/js` og embedes i binæren; `scripts/vendor-js.sh` henter dem på nytt fra npm-registeret og sjekker SHA-512-en npm har publisert før den pakker ut. CSP-en er derfor `script-src 'self'` – legg ikke inn en CDN igjen, verken i en mal eller i CSP-en
 - ISBN-strekkoden er standard EAN-13 – ikke bygg egen bok-spesifikk dekodingslogikk
 - Vis lasteindikator ved skann/legg-til (kan ta et par hundre ms ved cache-miss mot eksterne API-er) – bruk HTMX sin innebygde loading-indicator-støtte (`hx-indicator`)
 - Kamera krever HTTPS

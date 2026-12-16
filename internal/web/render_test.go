@@ -86,10 +86,15 @@ func TestTemplatesParseAndRender(t *testing.T) {
 		t.Fatalf("render library page: %v", err)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"<title>Bibliotek – hyllis</title>", "Hopp til innhold", "/static/css/styles.css?v="} {
+	for _, want := range []string{"<title>Bibliotek – hyllis</title>", "Hopp til innhold", "/static/css/styles.css?v=", "/static/js/htmx.min.js?v="} {
 		if !strings.Contains(body, want) {
 			t.Errorf("library page missing %q", want)
 		}
+	}
+	// No page may pull a script off someone else's server: the CSP
+	// (webapp.contentSecurityPolicy) allows 'self' and nothing more.
+	if strings.Contains(body, "<script src=\"http") {
+		t.Errorf("library page loads a script from another origin: %s", body)
 	}
 
 	rec = httptest.NewRecorder()

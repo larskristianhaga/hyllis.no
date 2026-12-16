@@ -7,16 +7,17 @@ import (
 )
 
 // contentSecurityPolicy locks the app down to its own origin. Exceptions:
-//   - script-src allows unpkg.com because htmx and html5-qrcode are still
-//     loaded from there (see layout.html / scan.html); drop it once they are
-//     self-hosted under /static/js.
 //   - style-src allows 'unsafe-inline' because html5-qrcode and htmx inject
 //     inline styles.
 //   - img-src allows any https host because book covers come from the
 //     external metadata sources (Google Books, Open Library, NB, ...).
 //   - media-src/img-src allow blob:/data: for the camera preview.
+//
+// Every script is our own: htmx and html5-qrcode are vendored under
+// /static/js (scripts/vendor-js.sh), so no third-party origin is allowed
+// to run code here.
 const contentSecurityPolicy = "default-src 'self'; " +
-	"script-src 'self' https://unpkg.com; " +
+	"script-src 'self'; " +
 	"style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' https: data: blob:; " +
 	"media-src 'self' blob:; " +
