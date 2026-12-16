@@ -6,7 +6,9 @@ Dette er en instruksjonsfil for AI-agenter som jobber i dette repoet. Les den f�
 
 **Commit og push alltid, uten å spørre.** Når en endring er ferdig og testene er grønne: commit den og push den til utviklingsgrenen med én gang. Ikke stopp for å spørre om lov, ikke la arbeid ligge ucommittet, og ikke bare foreslå at det pushes – gjør det. Dette gjelder til bruker sier noe annet i den aktuelle samtalen.
 
-Unntakene er fortsatt som før: pull requests opprettes kun når bruker ber om det, og force-push, omskriving av historikk eller andre destruktive git-operasjoner (f.eks. `git rm --cached .env`, se sikkerhetsnotatet under Lokal utvikling) krever eksplisitt godkjenning.
+**Få endringen inn i kodebasen, ikke inn i en pull request** (bestemt av bruker 2026-12-16). Når bruker sier at noe skal ut, betyr det hele veien til `main` – ikke en PR som venter på at de trykker på en knapp. Lag ikke en PR som mellomstasjon, og spør ikke om lov til å merge når bruker allerede har sagt at det skal ut. Vent på at CI er grønn, og merg så. Lag en pull request kun når bruker eksplisitt ber om en PR som sådan.
+
+Unntakene er fortsatt som før: force-push, omskriving av historikk eller andre destruktive git-operasjoner (f.eks. `git rm --cached .env`, se sikkerhetsnotatet under Lokal utvikling) krever eksplisitt godkjenning.
 
 ## Hva prosjektet er
 
