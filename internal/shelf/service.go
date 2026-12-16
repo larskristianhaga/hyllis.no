@@ -12,6 +12,7 @@ import (
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 	"github.com/larskristianhaga/hyllis.no/internal/fuzzy"
 	"github.com/larskristianhaga/hyllis.no/internal/library"
+	"github.com/larskristianhaga/hyllis.no/internal/palette"
 	"github.com/larskristianhaga/hyllis.no/internal/user"
 )
 
@@ -454,6 +455,8 @@ func validateAdd(req *AddRequest) error {
 	b.Language = strings.TrimSpace(b.Language)
 	b.Format = strings.TrimSpace(b.Format)
 	b.Categories = cleanCategories(b.Categories)
+	b.CoverColors = cleanColors(b.CoverColors)
+	b.BackCoverColors = cleanColors(b.BackCoverColors)
 	if b.Source == "" {
 		b.Source = "manual"
 	}
@@ -477,6 +480,33 @@ func validateAdd(req *AddRequest) error {
 		return ErrNotesTooLong
 	}
 	return nil
+}
+
+// cleanColors keeps only well-formed "#rrggbb" values, drops duplicates
+// and caps the list. Like cleanCategories this runs on the save path,
+// where the values arrive through a form and are therefore user input,
+// whatever they were when internal/palette produced them.
+func cleanColors(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(in), palette.MaxColors))
+	seen := make(map[string]bool, len(in))
+	for _, c := range in {
+		c = strings.ToLower(strings.TrimSpace(c))
+		if !palette.Valid(c) || seen[c] {
+			continue
+		}
+		seen[c] = true
+		out = append(out, c)
+		if len(out) == palette.MaxColors {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // cleanCategories trims, drops blanks and duplicates, and bounds both the

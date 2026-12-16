@@ -561,9 +561,13 @@ func (h *handlers) confirmSubmit(w http.ResponseWriter, r *http.Request) {
 		Format:       strings.TrimSpace(r.FormValue("format")),
 		BackCoverURL: strings.TrimSpace(r.FormValue("back_cover_url")),
 		Categories:   r.Form["categories"],
-		Language:     strings.TrimSpace(r.FormValue("language")),
-		Pages:        pages,
-		Source:       source,
+		// Colours are checked against palette.Valid in shelf.validateAdd:
+		// they left us as hex, but they come back as form input.
+		CoverColors:     r.Form["cover_colors"],
+		BackCoverColors: r.Form["back_cover_colors"],
+		Language:        strings.TrimSpace(r.FormValue("language")),
+		Pages:           pages,
+		Source:          source,
 	}
 	h.addAndRender(w, r, shelf.AddRequest{Book: b}, "Fant boken, men kunne ikke lagre den. Prøv igjen.")
 }

@@ -71,8 +71,8 @@ const DefaultDelay = time.Second
 type Result struct {
 	// Scanned is how many rows the job read.
 	Scanned int
-	// Candidates is how many of those a lookup could still improve
-	// (book.Incomplete). The rest were skipped without a lookup.
+	// Candidates is how many of those a lookup could still improve (see
+	// worthALookup). The rest were skipped without a lookup.
 	Candidates int
 	// LookedUp is how many lookups were actually made — Candidates, less
 	// whatever Limit or a cancelled context cut off.
@@ -115,7 +115,7 @@ func Run(ctx context.Context, books Books, lookups Lookups, enricher Enricher, l
 
 	var todo []*book.Book
 	for _, b := range all {
-		if b.ISBN != "" && b.Incomplete() {
+		if b.ISBN != "" && worthALookup(b) {
 			todo = append(todo, b)
 		}
 	}
@@ -148,6 +148,22 @@ func Run(ctx context.Context, books Books, lookups Lookups, enricher Enricher, l
 		"not_found", res.NotFound, "failed", res.Failed, "replaced_manual", res.Replaced,
 		"dry_run", opts.DryRun)
 	return res, nil
+}
+
+// worthALookup reports whether a fresh lookup could still improve b.
+//
+// It is Book.Incomplete plus one case of its own. Cover colours are
+// deliberately not part of Incomplete: they are derived from a picture
+// rather than reported by a provider, so a scan has no business
+// re-resolving nine sources for them. A one-off job does: a row with a
+// picture and no colours is exactly what this is here to fix, and the
+// lookup behind it is a cache hit whose cached entry now carries them.
+func worthALookup(b *book.Book) bool {
+	if b.Incomplete() {
+		return true
+	}
+	return (b.CoverURL != "" && len(b.CoverColors) == 0) ||
+		(b.BackCoverURL != "" && len(b.BackCoverColors) == 0)
 }
 
 // one handles a single book. It returns an error only when the whole run
@@ -236,9 +252,14 @@ func changedFields(before, after book.Book) []string {
 	num("pages", before.Pages, after.Pages)
 	str("format", before.Format, after.Format)
 	str("back_cover_url", before.BackCoverURL, after.BackCoverURL)
-	if !slices.Equal(before.Categories, after.Categories) {
-		out = append(out, "categories")
+	list := func(name string, b, a []string) {
+		if !slices.Equal(b, a) {
+			out = append(out, name)
+		}
 	}
+	list("categories", before.Categories, after.Categories)
+	list("cover_colors", before.CoverColors, after.CoverColors)
+	list("back_cover_colors", before.BackCoverColors, after.BackCoverColors)
 	return out
 }
 

@@ -2,6 +2,7 @@ package book
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
 
@@ -66,5 +67,49 @@ func TestMemoryRepository_Swap(t *testing.T) {
 	got, _ := r.GetByISBN(ctx, "1")
 	if got.CoverURL != "https://c" || got.Publisher != "" {
 		t.Fatalf("after swaps = %+v", got)
+	}
+}
+
+func TestEnrichFillsCoverColorsButNeverOverwritesThem(t *testing.T) {
+	stored := Book{ISBN: "9788203462276", Title: "Rødstrupe", Author: "Jo Nesbø",
+		Source: "google_books", CoverColors: []string{"#111111"}}
+	found := Book{ISBN: "9788203462276", Title: "Rødstrupe", Author: "Jo Nesbø", Source: "ark",
+		CoverColors: []string{"#8b2f2f"}, BackCoverColors: []string{"#f0ece4"}}
+
+	merged, changed := Enrich(stored, found)
+	if !changed {
+		t.Fatal("Enrich: want the back cover's colours to count as a change")
+	}
+	if !slices.Equal(merged.CoverColors, []string{"#111111"}) {
+		t.Errorf("CoverColors = %v, want the stored ones kept", merged.CoverColors)
+	}
+	if !slices.Equal(merged.BackCoverColors, []string{"#f0ece4"}) {
+		t.Errorf("BackCoverColors = %v, want the empty field filled", merged.BackCoverColors)
+	}
+}
+
+func TestEnrichGivesAHandTypedRowTheProvidersColors(t *testing.T) {
+	stored := Book{ISBN: "9788203462276", Title: "Rødstrupe", Author: "Nesbø", Source: "manual",
+		CoverColors: []string{"#000000"}}
+	found := Book{ISBN: "9788203462276", Title: "Rødstrupe", Author: "Jo Nesbø", Source: "ark",
+		CoverColors: []string{"#8b2f2f"}}
+
+	merged, changed := Enrich(stored, found)
+	if !changed {
+		t.Fatal("Enrich: want a manual row replaced")
+	}
+	if !slices.Equal(merged.CoverColors, []string{"#8b2f2f"}) {
+		t.Errorf("CoverColors = %v, want the provider's", merged.CoverColors)
+	}
+}
+
+func TestColorsAreNotWorthALookupOnTheScanPath(t *testing.T) {
+	// A book that has everything a provider reports is complete even with
+	// no colours: they come from a picture, not from a provider, so
+	// re-resolving nine sources for them would be the wrong tool.
+	b := Book{ISBN: "9788203462276", Title: "T", Author: "A", Publisher: "P", Year: 2000,
+		CoverURL: "https://c", Language: "nb", Pages: 100, Format: FormatPocket, Source: "ark"}
+	if b.Incomplete() {
+		t.Errorf("Incomplete() = true for %+v, want false", b)
 	}
 }

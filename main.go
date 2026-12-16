@@ -178,7 +178,14 @@ func apiServers(ctx context.Context, logger *slog.Logger, addr string) ([]*http.
 		logger.Warn("BOKTYVEN_API_KEY not set: Boktyven lookups disabled")
 	}
 	providers = append(providers, lookup.NewCappelenDammProvider())
-	lookupSvc := lookup.NewService(cache, providers, logger)
+
+	// The colorist reads the dominant colours out of each resolved book's
+	// cover pictures. It is the only part of a lookup that fetches
+	// something other than metadata, and it is best-effort: a picture
+	// that won't load or decode costs the book its colours and nothing
+	// else.
+	lookupSvc := lookup.NewService(cache, providers, logger,
+		lookup.WithColorist(lookup.NewHTTPColorist()))
 
 	srv := apiserver.New(addr, apiserver.Deps{
 		Lookup: lookupSvc,

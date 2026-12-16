@@ -80,9 +80,11 @@ func pocket(isbn, title string) book.Book {
 		ISBN: isbn, Title: title, Author: "Jo Nesbø", Publisher: "Aschehoug",
 		Year: 2000, CoverURL: "https://example.test/" + isbn + ".jpg", Language: "nb",
 		Pages: 452, Format: book.FormatPocket,
-		BackCoverURL: "https://example.test/" + isbn + "-back.jpg",
-		Categories:   []string{"Skjønnlitteratur", "Krimbøker"},
-		Source:       "ark",
+		BackCoverURL:    "https://example.test/" + isbn + "-back.jpg",
+		Categories:      []string{"Skjønnlitteratur", "Krimbøker"},
+		CoverColors:     []string{"#8b2f2f", "#1a1a1a"},
+		BackCoverColors: []string{"#1a1a1a"},
+		Source:          "ark",
 	}
 }
 
@@ -385,5 +387,69 @@ func TestZeroDelayFallsBackToTheDefault(t *testing.T) {
 	}
 	if time.Since(start) > DefaultDelay {
 		t.Errorf("a single lookup waited %v, want no pause before the first one", time.Since(start))
+	}
+}
+
+func TestABookMissingOnlyItsColorsIsStillACandidate(t *testing.T) {
+	// Colours come from a picture rather than a provider, so Incomplete
+	// says nothing about them. A one-off job is exactly where a row with
+	// a cover and no colours should be picked up.
+	stored := pocket("9788203462276", "Rødstrupe")
+	stored.CoverColors = nil
+	stored.BackCoverColors = nil
+	books, enricher := newFixture(&stored)
+	lookups := &fakeLookups{found: map[string]book.Book{
+		"9788203462276": pocket("9788203462276", "Rødstrupe"),
+	}}
+
+	res, err := Run(context.Background(), books, lookups, enricher, testLog(), fastOpts(Options{}))
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Candidates != 1 || res.LookedUp != 1 {
+		t.Fatalf("got %d candidates and %d lookups, want 1 of each", res.Candidates, res.LookedUp)
+	}
+	if res.Fields["cover_colors"] != 1 || res.Fields["back_cover_colors"] != 1 {
+		t.Errorf("Fields = %v, want both colour lists reported", res.Fields)
+	}
+	row := enricher.rows["9788203462276"]
+	if len(row.CoverColors) == 0 {
+		t.Errorf("row = %+v, want its colours filled in", row)
+	}
+}
+
+func TestOnlyTheBackCoversColorsAreEnoughToRevisitARow(t *testing.T) {
+	// back_cover_url is not one of the fields that make a book
+	// incomplete, so a row with a back cover and no colours for it would
+	// otherwise never be looked at again.
+	stored := pocket("9788203462276", "Rødstrupe")
+	stored.BackCoverColors = nil
+	books, enricher := newFixture(&stored)
+	lookups := &fakeLookups{found: map[string]book.Book{
+		"9788203462276": pocket("9788203462276", "Rødstrupe"),
+	}}
+
+	res, err := Run(context.Background(), books, lookups, enricher, testLog(), fastOpts(Options{}))
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Candidates != 1 {
+		t.Fatalf("Candidates = %d, want 1", res.Candidates)
+	}
+	if res.Fields["back_cover_colors"] != 1 || res.Fields["cover_colors"] != 0 {
+		t.Errorf("Fields = %v, want only the back cover's colours filled", res.Fields)
+	}
+	row := enricher.rows["9788203462276"]
+	if len(row.BackCoverColors) == 0 {
+		t.Errorf("row = %+v, want the back cover's colours filled in", row)
+	}
+}
+
+// worthALookup's colour clause is only ever reachable for a book that has a
+// picture: one without a cover URL is incomplete on that count alone.
+func TestWorthALookupIsFalseOnceEverythingIsThere(t *testing.T) {
+	complete := pocket("9788203462276", "Rødstrupe")
+	if worthALookup(&complete) {
+		t.Errorf("worthALookup(%+v) = true, want false", complete)
 	}
 }

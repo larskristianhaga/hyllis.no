@@ -240,3 +240,66 @@ func TestBookRepository_ShelfFieldsRoundTrip(t *testing.T) {
 		t.Errorf("stale Swap = %v, %v; want false", swapped, err)
 	}
 }
+
+func TestBookRepository_CoverColorsRoundTrip(t *testing.T) {
+	tx := withTx(t)
+	repo := NewBookRepository(tx)
+	ctx := context.Background()
+
+	b := &book.Book{
+		ISBN: "9780000000060", Title: "Rødstrupe", Author: "Jo Nesbø", Source: "ark",
+		CoverURL: "https://example.com/front.jpg", BackCoverURL: "https://example.com/back.jpg",
+		CoverColors:     []string{"#8b2f2f", "#f0ece4", "#1a1a1a"},
+		BackCoverColors: []string{"#f0ece4"},
+	}
+	if err := repo.Create(ctx, b); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	got, err := repo.GetByISBN(ctx, b.ISBN)
+	if err != nil {
+		t.Fatalf("GetByISBN: %v", err)
+	}
+	if !slices.Equal(got.CoverColors, b.CoverColors) {
+		t.Errorf("CoverColors = %v, want %v", got.CoverColors, b.CoverColors)
+	}
+	if !slices.Equal(got.BackCoverColors, b.BackCoverColors) {
+		t.Errorf("BackCoverColors = %v, want %v", got.BackCoverColors, b.BackCoverColors)
+	}
+
+	// A book with no colours must read back empty rather than as an empty
+	// array, or Swap's compare-and-swap would never match it.
+	bare := &book.Book{ISBN: "9780000000061", Title: "Uten farger", Author: "A", Source: "manual",
+		CoverURL: "https://example.com/front.jpg"}
+	if err := repo.Create(ctx, bare); err != nil {
+		t.Fatalf("Create bare: %v", err)
+	}
+	stored, err := repo.GetByISBN(ctx, bare.ISBN)
+	if err != nil {
+		t.Fatalf("GetByISBN bare: %v", err)
+	}
+	if len(stored.CoverColors) != 0 || len(stored.BackCoverColors) != 0 {
+		t.Fatalf("a book with no colours read back as %+v", stored)
+	}
+
+	// Swapping colours onto it is the backfill path.
+	next := *stored
+	next.CoverColors = []string{"#2040a0"}
+	swapped, err := repo.Swap(ctx, stored, &next)
+	if err != nil || !swapped {
+		t.Fatalf("Swap onto empty colours = %v, %v", swapped, err)
+	}
+	after, err := repo.GetByISBN(ctx, bare.ISBN)
+	if err != nil {
+		t.Fatalf("GetByISBN after swap: %v", err)
+	}
+	if !slices.Equal(after.CoverColors, []string{"#2040a0"}) {
+		t.Errorf("CoverColors after swap = %v", after.CoverColors)
+	}
+
+	// And a stale compare-and-swap must still lose.
+	stale := *stored
+	stale.Title = "Noe annet"
+	if swapped, err := repo.Swap(ctx, stored, &stale); err != nil || swapped {
+		t.Errorf("stale Swap = %v, %v, want false: the colours changed under it", swapped, err)
+	}
+}
