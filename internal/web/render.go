@@ -114,8 +114,7 @@ func assetVersion() string {
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
-func newFuncMap() template.FuncMap {
-	version := assetVersion()
+func newFuncMap(version string) template.FuncMap {
 	return template.FuncMap{
 		"initial":       initial,
 		"sourceLabel":   sourceLabel,
@@ -199,11 +198,15 @@ func statusLabel(status string) string { return statusLabels[status] }
 type Renderer struct {
 	pages    map[string]*template.Template
 	partials *template.Template
+	// version is assetVersion()'s content hash, kept so absolute asset
+	// URLs (the link preview image) can be built outside the templates.
+	version string
 }
 
 // New parses all templates and returns a ready-to-use Renderer.
 func New() (*Renderer, error) {
-	base, err := template.New("base").Funcs(newFuncMap()).ParseFS(templatesFS, "templates/partials/*.html")
+	version := assetVersion()
+	base, err := template.New("base").Funcs(newFuncMap(version)).ParseFS(templatesFS, "templates/partials/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse partials: %w", err)
 	}
@@ -221,7 +224,7 @@ func New() (*Renderer, error) {
 		pages[name] = clone
 	}
 
-	return &Renderer{pages: pages, partials: base}, nil
+	return &Renderer{pages: pages, partials: base, version: version}, nil
 }
 
 // isHTMXRequest reports whether r was issued by htmx (hx-get/hx-post/htmx.ajax
@@ -249,7 +252,28 @@ type layoutData struct {
 	Title         string
 	// Path is the request path, used to mark the active nav item.
 	Path string
-	Page any
+	// CanonicalURL and OGImage are absolute URLs for the sharing tags.
+	// They are built from the request rather than a configured domain, so
+	// a link shared from hyllis.no, from the fly.dev address or from a
+	// laptop all preview correctly. Both are "" when the request carries
+	// no Host, which only happens in tests.
+	CanonicalURL string
+	OGImage      string
+	Page         any
+}
+
+// requestOrigin is the absolute "scheme://host" the browser used to reach
+// us. Fly terminates TLS at its proxy and forwards plain HTTP, so the
+// scheme comes from X-Forwarded-Proto when there is no local TLS.
+func requestOrigin(r *http.Request) string {
+	if r.Host == "" {
+		return ""
+	}
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
 }
 
 // PageWithStatus renders the named page like Page, but with an explicit
@@ -269,12 +293,17 @@ func (rd *Renderer) PageWithStatus(w http.ResponseWriter, r *http.Request, name 
 		return tmpl.ExecuteTemplate(w, "page", data)
 	}
 	_, authenticated := auth.UserFromContext(r.Context())
-	return tmpl.ExecuteTemplate(w, "layout", layoutData{
+	ld := layoutData{
 		Authenticated: authenticated,
 		Title:         pageTitle(name, data),
 		Path:          r.URL.Path,
 		Page:          data,
-	})
+	}
+	if origin := requestOrigin(r); origin != "" {
+		ld.CanonicalURL = origin + r.URL.Path
+		ld.OGImage = origin + "/static/og.png?v=" + rd.version
+	}
+	return tmpl.ExecuteTemplate(w, "layout", ld)
 }
 
 // Partial renders the named partial directly, with no layout wrapper. It is

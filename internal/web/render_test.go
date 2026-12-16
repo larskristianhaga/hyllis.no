@@ -82,11 +82,21 @@ func TestTemplatesParseAndRender(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/library", nil)
+	req.Host = "hyllis.no"
+	req.Header.Set("X-Forwarded-Proto", "https")
 	if err := rd.Page(rec, req, "library", search); err != nil {
 		t.Fatalf("render library page: %v", err)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"<title>Bibliotek – hyllis</title>", "Hopp til innhold", "/static/css/styles.css?v=", "/static/js/htmx.min.js?v="} {
+	for _, want := range []string{
+		"<title>Bibliotek – hyllis</title>", "Hopp til innhold",
+		"/static/css/styles.css?v=", "/static/js/htmx.min.js?v=",
+		// Sharing tags need absolute URLs, built from the request.
+		`<meta property="og:image" content="https://hyllis.no/static/og.png?v=`,
+		`<meta property="og:url" content="https://hyllis.no/library">`,
+		`<link rel="canonical" href="https://hyllis.no/library">`,
+		`<meta name="twitter:card" content="summary_large_image">`,
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("library page missing %q", want)
 		}

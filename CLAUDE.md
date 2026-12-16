@@ -134,6 +134,7 @@ Målet er å kunne arrangere bøkene så hylla blir fin å se på – farge- og 
 - ISBN-strekkoden er standard EAN-13 – ikke bygg egen bok-spesifikk dekodingslogikk
 - Vis lasteindikator ved skann/legg-til (kan ta et par hundre ms ved cache-miss mot eksterne API-er) – bruk HTMX sin innebygde loading-indicator-støtte (`hx-indicator`)
 - Kamera krever HTTPS
+- **Delingskortet** (`og:image`) er `internal/web/static/og.png`, 1200×630. Kilden er `scripts/og-card.html` og `scripts/og-image.sh` rendrer den på nytt med headless Chrome – rør ikke PNG-en direkte. Det må være et rasterbilde: ingen av plattformene som viser lenkeforhåndsvisninger rendrer SVG. `og:image`, `og:url` og `canonical` bygges av forespørselens egen vert (`web.requestOrigin`), ikke av et konfigurert domene, så lenker fra hyllis.no, fly.dev-adressen og en laptop forhåndsvises alle riktig
 - Hylletegningen er server-rendret SVG i millimeter: `book.Book`s `HeightMM`/`SpineMM` er SVG-ens brukerenheter, så `viewBox` gjør all skaleringen og malen trenger ingen regning. Ingen klientside-tegning. Alle hyllene på siden tegnes med samme `viewBox`-høyde (høyeste bok på hele siden, minst `DefaultHeightMM`) – de rendres med samme CSS-høyde, så ulik `viewBox` ville strukket en pocket-hylle til å se like høy ut som en med innbundne
 
 ## Miljøvariabler
