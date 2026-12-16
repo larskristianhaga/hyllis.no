@@ -174,24 +174,22 @@ func (s *Service) Import(ctx context.Context, userID string, items []AddRequest)
 	return &res, nil
 }
 
-// Update edits the reading status, notes and location of userID's entry.
+// Update edits the reading status and notes of userID's entry.
 func (s *Service) Update(ctx context.Context, userID, entryID string, u EntryUpdate) (*Item, error) {
 	row, err := s.ownedRow(ctx, userID, entryID)
 	if err != nil {
 		return nil, notFound(err)
 	}
 
-	u.Notes, u.Location = strings.TrimSpace(u.Notes), strings.TrimSpace(u.Location)
+	u.Notes = strings.TrimSpace(u.Notes)
 	switch {
 	case !library.ValidStatus(u.Status):
 		return nil, ErrInvalidStatus
 	case utf8.RuneCountInString(u.Notes) > MaxNotesLen:
 		return nil, ErrNotesTooLong
-	case utf8.RuneCountInString(u.Location) > MaxLocationLen:
-		return nil, ErrLocationTooLong
 	}
 
-	row.Entry.Status, row.Entry.Notes, row.Entry.Location = u.Status, u.Notes, u.Location
+	row.Entry.Status, row.Entry.Notes = u.Status, u.Notes
 	if err := s.library.Update(ctx, row.Entry); err != nil {
 		return nil, err
 	}
@@ -220,13 +218,12 @@ func (row libraryRow) item() Item {
 		status = library.StatusUnread
 	}
 	return Item{
-		ID:       row.Entry.ID,
-		AddedAt:  row.Entry.AddedAt,
-		Status:   status,
-		Notes:    row.Entry.Notes,
-		Location: row.Entry.Location,
-		ShelfID:  row.Entry.ShelfID,
-		Book:     *row.Book,
+		ID:      row.Entry.ID,
+		AddedAt: row.Entry.AddedAt,
+		Status:  status,
+		Notes:   row.Entry.Notes,
+		ShelfID: row.Entry.ShelfID,
+		Book:    *row.Book,
 	}
 }
 
@@ -463,7 +460,7 @@ func validateAdd(req *AddRequest) error {
 	if req.Status == "" {
 		req.Status = library.StatusUnread
 	}
-	req.Notes, req.Location = strings.TrimSpace(req.Notes), strings.TrimSpace(req.Location)
+	req.Notes = strings.TrimSpace(req.Notes)
 
 	switch {
 	case !book.ValidEAN13(b.ISBN):
@@ -478,8 +475,6 @@ func validateAdd(req *AddRequest) error {
 		return ErrInvalidStatus
 	case utf8.RuneCountInString(req.Notes) > MaxNotesLen:
 		return ErrNotesTooLong
-	case utf8.RuneCountInString(req.Location) > MaxLocationLen:
-		return ErrLocationTooLong
 	}
 	return nil
 }
@@ -527,7 +522,7 @@ func validSource(s string) bool {
 // between users), it reuses that row instead of creating a duplicate. If
 // the user already has the book (double-scan/double-submit), it returns
 // their existing entry with existed=true instead of erroring. req's
-// status/notes/location apply only to a newly created entry.
+// status/notes apply only to a newly created entry.
 func (s *Service) save(ctx context.Context, userID string, req AddRequest) (libraryRow, bool, error) {
 	b := req.Book
 	if err := s.books.Create(ctx, &b); err != nil {
@@ -541,7 +536,7 @@ func (s *Service) save(ctx context.Context, userID string, req AddRequest) (libr
 		b = *existing
 	}
 
-	entry := &library.Entry{UserID: userID, BookID: b.ID, Status: req.Status, Notes: req.Notes, Location: req.Location}
+	entry := &library.Entry{UserID: userID, BookID: b.ID, Status: req.Status, Notes: req.Notes}
 	existed := false
 	if err := s.library.Create(ctx, entry); err != nil {
 		if !errors.Is(err, library.ErrDuplicateEntry) {

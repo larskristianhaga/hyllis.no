@@ -66,8 +66,8 @@ func TestLibraryLifecycleAndOwnership(t *testing.T) {
 		t.Errorf("GetByISBN = %+v, %v", owned, err)
 	}
 
-	upd, err := s.Update(ctx, alice, id, shelf.EntryUpdate{Status: library.StatusReading, Notes: " god ", Location: "Stue"})
-	if err != nil || upd.Status != library.StatusReading || upd.Notes != "god" || upd.Location != "Stue" {
+	upd, err := s.Update(ctx, alice, id, shelf.EntryUpdate{Status: library.StatusReading, Notes: " god "})
+	if err != nil || upd.Status != library.StatusReading || upd.Notes != "god" {
 		t.Errorf("Update = %+v, %v", upd, err)
 	}
 	if _, err := s.Update(ctx, alice, id, shelf.EntryUpdate{Status: "bogus"}); !errors.Is(err, shelf.ErrInvalidStatus) {
