@@ -114,11 +114,12 @@ func assetVersion() string {
 func newFuncMap() template.FuncMap {
 	version := assetVersion()
 	return template.FuncMap{
-		"initial":     initial,
-		"sourceLabel": sourceLabel,
-		"formatLabel": formatLabel,
-		"isActive":    isActive,
-		"https":       httpsURL,
+		"initial":       initial,
+		"sourceLabel":   sourceLabel,
+		"formatLabel":   formatLabel,
+		"languageLabel": languageLabel,
+		"isActive":      isActive,
+		"https":         httpsURL,
 		// asset returns a cache-busted /static URL, e.g.
 		// {{asset "css/styles.css"}} -> /static/css/styles.css?v=<hash>.
 		"asset": func(path string) string {
@@ -278,4 +279,47 @@ func (rd *Renderer) StaticFS() fs.FS {
 		panic(err)
 	}
 	return sub
+}
+
+// languageLabels maps the language values providers report to Norwegian
+// display names. Providers disagree on the vocabulary — Google Books sends
+// ISO 639-1 ("no", "en"), NB and Open Library the three-letter ISO 639-2
+// codes ("nob", "eng"), and the Norwegian bookshops their own words
+// ("Bokmål") — so the map holds every spelling we have seen for a language
+// rather than one canonical code per language.
+var languageLabels = map[string]string{
+	"no": "Norsk", "nor": "Norsk", "norsk": "Norsk",
+	"nb": "Norsk (bokmål)", "nob": "Norsk (bokmål)", "bokmål": "Norsk (bokmål)", "bokmal": "Norsk (bokmål)",
+	"nn": "Norsk (nynorsk)", "nno": "Norsk (nynorsk)", "nynorsk": "Norsk (nynorsk)",
+	"en": "Engelsk", "eng": "Engelsk", "english": "Engelsk",
+	"da": "Dansk", "dan": "Dansk",
+	"sv": "Svensk", "swe": "Svensk",
+	"is": "Islandsk", "isl": "Islandsk", "ice": "Islandsk",
+	"fi": "Finsk", "fin": "Finsk",
+	"de": "Tysk", "ger": "Tysk", "deu": "Tysk",
+	"fr": "Fransk", "fre": "Fransk", "fra": "Fransk",
+	"es": "Spansk", "spa": "Spansk",
+	"it": "Italiensk", "ita": "Italiensk",
+	"nl": "Nederlandsk", "dut": "Nederlandsk", "nld": "Nederlandsk",
+	"pl": "Polsk", "pol": "Polsk",
+	"ru": "Russisk", "rus": "Russisk",
+	"se": "Nordsamisk", "sme": "Nordsamisk",
+	"la": "Latin", "lat": "Latin",
+	"mul": "Flere språk",
+}
+
+// languageLabel returns a reader-friendly name for a book's language. An
+// unknown value is passed through with its first letter capitalised: it is
+// more likely to be a provider's own word for a language we have no code
+// for than noise, and showing it beats hiding the field.
+func languageLabel(language string) string {
+	language = strings.TrimSpace(language)
+	if language == "" {
+		return ""
+	}
+	if label, ok := languageLabels[strings.ToLower(language)]; ok {
+		return label
+	}
+	r := []rune(language)
+	return strings.ToUpper(string(r[0])) + string(r[1:])
 }

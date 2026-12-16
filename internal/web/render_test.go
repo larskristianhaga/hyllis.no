@@ -4,6 +4,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/larskristianhaga/hyllis.no/internal/book"
 )
 
 func TestPageTitle(t *testing.T) {
@@ -50,6 +52,22 @@ func TestHTTPSURL(t *testing.T) {
 	}
 }
 
+func TestLanguageLabel(t *testing.T) {
+	tests := map[string]string{
+		"":        "",
+		"nb":      "Norsk (bokmål)",
+		"NOB":     "Norsk (bokmål)",
+		"eng":     "Engelsk",
+		"Bokmål":  "Norsk (bokmål)",
+		"klingon": "Klingon",
+	}
+	for in, want := range tests {
+		if got := languageLabel(in); got != want {
+			t.Errorf("languageLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // TestTemplatesParseAndRender catches template syntax/field mistakes, which
 // would otherwise only surface at request time.
 func TestTemplatesParseAndRender(t *testing.T) {
@@ -87,5 +105,41 @@ func TestTemplatesParseAndRender(t *testing.T) {
 	rec = httptest.NewRecorder()
 	if err := rd.Partial(rec, "import-result", map[string]any{"Added": 2, "Existing": 1, "Skipped": 0}); err != nil {
 		t.Fatalf("render import-result: %v", err)
+	}
+
+	// A book with every field set must show every field: the detail page
+	// is the only place most of them are ever rendered.
+	rec = httptest.NewRecorder()
+	full := &book.Book{
+		ID: "e1", ISBN: "9788202000001", Title: "Sult", Author: "Knut Hamsun",
+		Publisher: "Gyldendal", Year: 1890, Language: "nob", Pages: 240,
+		Format: book.FormatInnbundet, CoverURL: "https://example.com/f.jpg",
+		BackCoverURL: "https://example.com/b.jpg",
+		Categories:   []string{"Skjønnlitteratur", "Klassikere"},
+		Source:       "nb",
+	}
+	if err := rd.Partial(rec, "book-detail", full); err != nil {
+		t.Fatalf("render book-detail: %v", err)
+	}
+	body = rec.Body.String()
+	for _, want := range []string{
+		"Gyldendal", "1890", "Norsk (bokmål)", "240", "Innbundet",
+		"9788202000001", "Nasjonalbiblioteket", "Skjønnlitteratur",
+		"Klassikere", "https://example.com/b.jpg", "Baksiden",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("book-detail missing %q", want)
+		}
+	}
+
+	// An empty book must not render empty rows for the fields it lacks.
+	rec = httptest.NewRecorder()
+	if err := rd.Partial(rec, "book-detail", &book.Book{ID: "e2", ISBN: "9788202000002", Title: "T", Author: "A", Source: "manual"}); err != nil {
+		t.Fatalf("render sparse book-detail: %v", err)
+	}
+	for _, unwanted := range []string{"Forlag", "Utgitt", "Språk", "Sider", "Innbinding", "Kategorier", "Baksiden"} {
+		if strings.Contains(rec.Body.String(), unwanted) {
+			t.Errorf("sparse book-detail should not mention %q", unwanted)
+		}
 	}
 }

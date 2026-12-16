@@ -15,6 +15,16 @@
   --color-error-text: #7a1f14;
   --color-success-bg: #e9f5ea;
   --color-success-text: #1e5a28;
+  --color-warning-border: #b4740f;
+  --color-warning-text: #8a5a0b;
+  /* Overlays sit on top of the camera image and book covers, so they stay
+     dark in both themes. */
+  --color-overlay: rgba(32, 26, 20, 0.85);
+  --color-overlay-text: #ffffff;
+  --color-shelf-board: #c9ad8d;
+  --color-shelf-edge: #cbbda6;
+  --shadow-card: 0 8px 20px rgba(32, 26, 20, 0.08);
+  --shadow-toast: 0 8px 20px rgba(32, 26, 20, 0.15);
   --radius: 12px;
   --spacing-1: 0.5rem;
   --spacing-2: 1rem;
@@ -260,7 +270,7 @@ a {
 
 .feature-card:hover {
   transform: translateY(-4px);
-  box-shadow: 0 8px 20px rgba(32, 26, 20, 0.08);
+  box-shadow: var(--shadow-card);
 }
 
 .feature-card__icon {
@@ -397,7 +407,7 @@ summary:focus-visible,
 
 .book-card:hover {
   transform: translateY(-4px);
-  box-shadow: 0 8px 20px rgba(32, 26, 20, 0.08);
+  box-shadow: var(--shadow-card);
 }
 
 .book-card__cover {
@@ -480,6 +490,55 @@ summary:focus-visible,
     flex-direction: row;
     align-items: flex-start;
   }
+}
+
+/* Front and back of the jacket, side by side. Only ARK reports a back
+   cover, so most books show just the front and this column stays narrow. */
+.book-detail__covers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.book-detail__cover--back {
+  position: relative;
+  flex-direction: column;
+}
+
+.book-detail__cover-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  margin: 0;
+  padding: 0.15rem 0.4rem;
+  background: var(--color-overlay);
+  color: var(--color-overlay-text);
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.book-detail__categories h2 {
+  font-size: 1rem;
+  color: var(--color-muted);
+  margin-bottom: var(--spacing-1);
+}
+
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  list-style: none;
+  margin: 0 0 var(--spacing-2);
+  padding: 0;
+}
+
+.tag {
+  background: var(--color-secondary);
+  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.85rem;
 }
 
 /* -------------------------------------------------------------------- */
@@ -609,8 +668,8 @@ summary:focus-visible,
   margin: 0;
   padding: 0.6rem 0.9rem;
   border-radius: var(--radius);
-  background: rgba(32, 26, 20, 0.85);
-  color: #fff;
+  background: var(--color-overlay);
+  color: var(--color-overlay-text);
   font-weight: 600;
   font-size: 0.95rem;
   line-height: 1.3;
@@ -857,12 +916,12 @@ summary:focus-visible,
 
 .scan-item--preview,
 .scan-item--not_found {
-  border-left-color: #b4740f;
+  border-left-color: var(--color-warning-border);
 }
 
 .scan-item--preview .scan-item__badge,
 .scan-item--not_found .scan-item__badge {
-  color: #8a5a0b;
+  color: var(--color-warning-text);
 }
 
 .scan-item--error {
@@ -1000,7 +1059,7 @@ summary:focus-visible,
   border: 1px solid var(--color-error-text);
   border-radius: var(--radius);
   padding: var(--spacing-1) var(--spacing-2);
-  box-shadow: 0 8px 20px rgba(32, 26, 20, 0.15);
+  box-shadow: var(--shadow-toast);
 }
 
 .back-link {
@@ -1178,14 +1237,14 @@ summary:focus-visible,
   margin: var(--spacing-2) 0;
 }
 .shelf__floor {
-  fill: #c9ad8d;
+  fill: var(--color-shelf-board);
 }
 .spine__board {
   /* One flat tone on purpose: the real spine colours come from the cover
      images later, and inventing colours here would draw a shelf that
      doesn't match the one in the room. */
   fill: var(--color-secondary);
-  stroke: #cbbda6;
+  stroke: var(--color-shelf-edge);
   stroke-width: 0.8;
 }
 .spine__label {
