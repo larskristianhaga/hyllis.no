@@ -140,6 +140,30 @@ func (r *BookRepository) GetByID(ctx context.Context, id string) (*book.Book, er
 	return toBook(&m), nil
 }
 
+// GetByIDs resolves many books in a single indexed query (`WHERE id IN
+// (...)` on the primary key) and returns them keyed by id. Rendering a
+// user's library means turning a list of entries into books, and doing that
+// one GetByID at a time is a network round trip per book — with Supabase's
+// pooler in front of Postgres that is the bulk of the page's latency. Ids
+// with no row are left out of the map rather than erroring: the caller is
+// drawing a list and skips what isn't there.
+func (r *BookRepository) GetByIDs(ctx context.Context, ids []string) (map[string]*book.Book, error) {
+	out := make(map[string]*book.Book, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+
+	var models []bookModel
+	err := r.db.NewSelect().Model(&models).Where("id IN (?)", bun.In(ids)).Scan(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("db: get books by ids: %w", err)
+	}
+	for i := range models {
+		out[models[i].ID] = toBook(&models[i])
+	}
+	return out, nil
+}
+
 // GetByISBN looks a book up by its ISBN, which has a unique index — this is
 // the O(1)-ish indexed lookup path scanning a barcode uses, as opposed to a
 // full table scan.

@@ -473,3 +473,53 @@ func TestCoverRelay(t *testing.T) {
 		t.Errorf("API fetches = %d, want 3 (the empty url is answered locally)", covers.calls)
 	}
 }
+
+// TestBoostedNavigationLeavesTheScanPageAlone covers the two deliberate
+// holes in hx-boost (see layout.html). The scanner starts its camera when
+// the page loads and stops it on pagehide, and a boosted navigation fires
+// neither — so the scan page must be entered and left with a real page
+// load, while the rest of the site swaps the body.
+func TestBoostedNavigationLeavesTheScanPageAlone(t *testing.T) {
+	h := newStack(t)
+
+	library := call(h.libraryPage, "GET", "/library", nil, "").Body.String()
+	if !strings.Contains(library, `<div class="site-header__bar" hx-boost="true">`) {
+		t.Error("the library page's header should boost its navigation")
+	}
+	if !strings.Contains(library, `<a href="/scan" hx-boost="false"`) {
+		t.Error("the link to the scan page must opt out of boosting")
+	}
+
+	scan := call(h.scanPage, "GET", "/scan", nil, "").Body.String()
+	if strings.Contains(scan, `hx-boost="true"`) {
+		t.Error("nothing on the scan page may be boosted: leaving it has to stop the camera")
+	}
+}
+
+// TestHomeGreetsByNameFromTheToken pins the front page's name to the
+// verified access token's user_metadata, so rendering it costs no extra
+// database read.
+func TestHomeGreetsByNameFromTheToken(t *testing.T) {
+	h := newStack(t)
+
+	r := httptest.NewRequest("GET", "/", nil)
+	claims := auth.Claims{
+		RegisteredClaims: jwt.RegisteredClaims{Subject: "u1"},
+		Email:            "u1@example.com",
+		UserMetadata:     map[string]any{"name": " Lars "},
+	}
+	r = r.WithContext(auth.ContextWithSession(r.Context(), claims, "tok"))
+	rec := httptest.NewRecorder()
+	h.home(rec, r)
+
+	if !strings.Contains(rec.Body.String(), "Hei, Lars!") {
+		t.Error("the home page should greet the name carried in the token")
+	}
+
+	// No name in the token (the user never chose one) is not an email
+	// address to greet them by.
+	plain := call(h.home, "GET", "/", nil, "").Body.String()
+	if strings.Contains(plain, "u1@example.com") {
+		t.Error("the home page must not greet someone by their email address")
+	}
+}

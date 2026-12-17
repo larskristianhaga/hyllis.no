@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -89,6 +90,52 @@ func TestBookRepository_GetByISBN(t *testing.T) {
 
 	if _, err := repo.GetByISBN(ctx, "9999999999999"); !errors.Is(err, book.ErrNotFound) {
 		t.Fatalf("GetByISBN for unknown isbn = %v, want book.ErrNotFound", err)
+	}
+}
+
+// TestBookRepository_GetByIDs covers the batched read every library
+// listing goes through: it must return exactly the rows asked for, keyed by
+// id, and treat an id with no row as absent rather than an error.
+func TestBookRepository_GetByIDs(t *testing.T) {
+	tx := withTx(t)
+	repo := NewBookRepository(tx)
+	ctx := context.Background()
+
+	var ids []string
+	for i, title := range []string{"Sult", "Pan", "Victoria"} {
+		b := &book.Book{
+			ISBN:   fmt.Sprintf("978000000010%d", i),
+			Title:  title,
+			Author: "Knut Hamsun",
+			Pages:  200 + i,
+			Source: "nb",
+		}
+		if err := repo.Create(ctx, b); err != nil {
+			t.Fatalf("Create %s: %v", title, err)
+		}
+		ids = append(ids, b.ID)
+	}
+
+	got, err := repo.GetByIDs(ctx, append(ids, "11111111-1111-1111-1111-111111111111"))
+	if err != nil {
+		t.Fatalf("GetByIDs: %v", err)
+	}
+	if len(got) != len(ids) {
+		t.Fatalf("GetByIDs returned %d books, want %d (the unknown id must simply be absent)", len(got), len(ids))
+	}
+	for _, id := range ids {
+		b, ok := got[id]
+		if !ok {
+			t.Fatalf("GetByIDs is missing id %q", id)
+		}
+		if b.ID != id || b.Author != "Knut Hamsun" {
+			t.Errorf("GetByIDs[%q] = %+v, want the row stored under that id", id, b)
+		}
+	}
+
+	empty, err := repo.GetByIDs(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Errorf("GetByIDs(nil) = %v, %v, want an empty map and no error", empty, err)
 	}
 }
 

@@ -249,10 +249,22 @@ func isHTMXRequest(r *http.Request) bool {
 	return r.Header.Get("HX-Request") == "true"
 }
 
-// Page renders the named page with a 200 status. Plain requests get the
-// full HTML5 document (layout + page content); HTMX requests (HX-Request
-// header present) get just the page's inner content, without the
-// surrounding <html>/<head>/nav shell, so htmx can swap it into the DOM.
+// isBoostedRequest reports whether r is a navigation from an hx-boost'ed
+// link (see layout.html) rather than a request for a fragment. htmx marks
+// those with HX-Boosted on top of HX-Request, and swaps the response into
+// the <body> — so unlike every other htmx request, a boosted one wants the
+// whole document, header and <title> included. Without this distinction a
+// boosted click would replace the page with its bare content and leave the
+// navigation behind.
+func isBoostedRequest(r *http.Request) bool {
+	return r.Header.Get("HX-Boosted") == "true"
+}
+
+// Page renders the named page with a 200 status. Plain requests and boosted
+// navigations get the full HTML5 document (layout + page content); other
+// HTMX requests (HX-Request header present) get just the page's inner
+// content, without the surrounding <html>/<head>/nav shell, so htmx can
+// swap it into the DOM.
 func (rd *Renderer) Page(w http.ResponseWriter, r *http.Request, name string, data any) error {
 	return rd.PageWithStatus(w, r, name, http.StatusOK, data)
 }
@@ -304,7 +316,7 @@ func (rd *Renderer) PageWithStatus(w http.ResponseWriter, r *http.Request, name 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 
-	if isHTMXRequest(r) {
+	if isHTMXRequest(r) && !isBoostedRequest(r) {
 		return tmpl.ExecuteTemplate(w, "page", data)
 	}
 	_, authenticated := auth.UserFromContext(r.Context())

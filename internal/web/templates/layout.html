@@ -37,15 +37,27 @@
 <body>
   <a class="skip-link" href="#content">Hopp til innhold</a>
   <header class="site-header">
-    <div class="site-header__bar">
+    {{- /* hx-boost: navigating between pages swaps the body instead of
+           reloading the whole document, so a click doesn't throw away the
+           stylesheet, htmx and the rest of the page just to put them back.
+           Two deliberate holes in it:
+             - The scan page is never entered or left through a boosted
+               link. Its camera is started on load and stopped on pagehide,
+               neither of which fires for a body swap, so a boosted scan
+               page would leave the camera running after you navigate on.
+               Hence hx-boost="false" on the link in, and no boosting at
+               all on the header while you are there.
+             - The logout form posts and is answered with a redirect plus
+               fresh cookies; let the browser handle that one itself. */ -}}
+    <div class="site-header__bar"{{if not (isActive .Path "/scan")}} hx-boost="true"{{end}}>
       <a class="site-brand" href="/">📚 hyllis</a>
       <nav class="site-nav" aria-label="Hovednavigasjon">
         <a href="/"{{if isActive .Path "/"}} aria-current="page"{{end}}><span aria-hidden="true">🏠</span> Hjem</a>
         {{if .Authenticated}}
-        <a href="/scan"{{if isActive .Path "/scan"}} aria-current="page"{{end}}><span aria-hidden="true">📷</span> Skann</a>
+        <a href="/scan" hx-boost="false"{{if isActive .Path "/scan"}} aria-current="page"{{end}}><span aria-hidden="true">📷</span> Skann</a>
         <a href="/library"{{if isActive .Path "/library" "/books"}} aria-current="page"{{end}}><span aria-hidden="true">📖</span> Bibliotek</a>
         <a href="/shelves"{{if isActive .Path "/shelves"}} aria-current="page"{{end}}><span aria-hidden="true">🗄️</span> Hyller</a>
-        <form method="post" action="/logout" class="site-nav__logout">
+        <form method="post" action="/logout" class="site-nav__logout" hx-boost="false">
           <button type="submit" class="link-button"><span aria-hidden="true">🚪</span> Logg ut</button>
         </form>
         {{else}}

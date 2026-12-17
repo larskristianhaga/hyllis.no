@@ -17,6 +17,14 @@ var ErrDuplicateISBN = errors.New("book: duplicate isbn")
 type Repository interface {
 	Create(ctx context.Context, b *Book) error
 	GetByID(ctx context.Context, id string) (*Book, error)
+	// GetByIDs resolves many books in one go, keyed by id. It is the
+	// batched form of GetByID, and exists because a user's library is a
+	// list of entries pointing at shared book rows: resolving them one by
+	// one is a round trip per book, which is the difference between one
+	// query and several hundred on every page that shows books. Ids that
+	// name no row are simply absent from the map — a missing book is not
+	// an error here, since the caller is rendering a list and skips it.
+	GetByIDs(ctx context.Context, ids []string) (map[string]*Book, error)
 	GetByISBN(ctx context.Context, isbn string) (*Book, error)
 	List(ctx context.Context) ([]*Book, error)
 	Search(ctx context.Context, query string) ([]*Book, error)

@@ -70,6 +70,24 @@ func (r *MemoryRepository) GetByID(_ context.Context, id string) (*Book, error) 
 	return &copied, nil
 }
 
+// GetByIDs is the batched GetByID (see Repository): one pass over the map
+// under a single read lock, with unknown ids simply left out.
+func (r *MemoryRepository) GetByIDs(_ context.Context, ids []string) (map[string]*Book, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	out := make(map[string]*Book, len(ids))
+	for _, id := range ids {
+		b, ok := r.books[id]
+		if !ok {
+			continue
+		}
+		copied := *b
+		out[id] = &copied
+	}
+	return out, nil
+}
+
 func (r *MemoryRepository) GetByISBN(_ context.Context, isbn string) (*Book, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

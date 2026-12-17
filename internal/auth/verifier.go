@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/MicahParks/keyfunc/v3"
 	"github.com/golang-jwt/jwt/v5"
@@ -14,11 +15,26 @@ import (
 type Claims struct {
 	jwt.RegisteredClaims
 	Email string `json:"email"`
+	// UserMetadata is Supabase's user_metadata, carried in the access
+	// token itself. It holds the "name" the user chose at signup (see
+	// Client.SignUp), which is why the front page needs no database query
+	// to greet someone by name.
+	UserMetadata map[string]any `json:"user_metadata"`
 }
 
 // UserID returns the Supabase user id (the JWT "sub" claim).
 func (c Claims) UserID() string {
 	return c.Subject
+}
+
+// DisplayName returns the name the user chose at signup, from the token's
+// own user_metadata, or "" when they never chose one. Unlike auth.User's
+// method of the same name it does not fall back to the email address:
+// greeting someone by their own email isn't a greeting, and a caller that
+// wants one can read Email itself.
+func (c Claims) DisplayName() string {
+	name, _ := c.UserMetadata["name"].(string)
+	return strings.TrimSpace(name)
 }
 
 // Verifier validates Supabase-issued access tokens against Supabase's own

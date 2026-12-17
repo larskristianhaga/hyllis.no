@@ -614,16 +614,37 @@ func (s *Service) ownedRow(ctx context.Context, userID, entryID string) (library
 
 // userRows lists userID's library newest-added-first (see
 // library.Repository.ListByUser), with each entry's book resolved.
+//
+// The books are fetched in one batch (book.Repository.GetByIDs), not one
+// lookup per entry: every page that shows books goes through here, and a
+// query per book is a round trip per book to Postgres — a few hundred of
+// them, sequentially, before the page can render. Keep it batched.
 func (s *Service) userRows(ctx context.Context, userID string) ([]libraryRow, error) {
 	entries, err := s.library.ListByUser(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
+
+	ids := make([]string, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, e := range entries {
+		if _, dup := seen[e.BookID]; dup {
+			continue
+		}
+		seen[e.BookID] = struct{}{}
+		ids = append(ids, e.BookID)
+	}
+
+	books, err := s.books.GetByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+
 	out := make([]libraryRow, 0, len(entries))
 	for _, e := range entries {
-		b, err := s.books.GetByID(ctx, e.BookID)
-		if err != nil {
-			s.log.Error("failed to resolve library entry's book", "entry_id", e.ID, "book_id", e.BookID, "error", err)
+		b, ok := books[e.BookID]
+		if !ok {
+			s.log.Error("failed to resolve library entry's book", "entry_id", e.ID, "book_id", e.BookID)
 			continue
 		}
 		out = append(out, libraryRow{Book: b, Entry: e})

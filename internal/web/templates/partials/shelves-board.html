@@ -91,7 +91,7 @@
   {{if .Unplaced}}
   <ul class="shelves__unplaced-list">
     {{range .Unplaced}}
-    <li><a href="/books/{{.ID}}">{{.Title}}</a> <span class="shelf-book__author">{{.Author}}</span></li>
+    <li><a href="/books/{{.ID}}" hx-boost="true">{{.Title}}</a> <span class="shelf-book__author">{{.Author}}</span></li>
     {{end}}
   </ul>
   {{else}}

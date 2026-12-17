@@ -1128,6 +1128,27 @@ summary:focus-visible,
   display: block;
 }
 
+/* A boosted navigation (hx-boost in layout.html) has no browser spinner of
+   its own, so the link that was clicked carries the wait: it dims and the
+   cursor turns, which is enough feedback for a swap that normally takes a
+   fraction of a second. */
+.site-nav a.htmx-request,
+.site-brand.htmx-request,
+.book-card.htmx-request,
+.back-link a.htmx-request {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-nav a.htmx-request,
+  .site-brand.htmx-request,
+  .book-card.htmx-request,
+  .back-link a.htmx-request {
+    opacity: 1;
+  }
+}
+
 /* -------------------------------------------------------------------- */
 /* Skip-to-content, toast, misc components                              */
 /* -------------------------------------------------------------------- */

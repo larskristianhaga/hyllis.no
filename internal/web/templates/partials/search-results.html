@@ -7,7 +7,7 @@
   {{end}}
 </p>
 {{if .Books}}
-<div class="book-grid">
+<div class="book-grid" hx-boost="true">
   {{template "book-cards" .}}
 </div>
 {{else if .Query}}

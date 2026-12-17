@@ -175,3 +175,40 @@ func TestTemplatesParseAndRender(t *testing.T) {
 		}
 	}
 }
+
+// TestBoostedRequestGetsTheWholeDocument covers the one htmx request that
+// must not be answered with a bare fragment: an hx-boost'ed navigation
+// swaps the <body>, so it needs the header, the navigation and a fresh
+// <title> — htmx picks the title out of the response itself. A plain
+// HX-Request (an hx-get for a fragment) still gets just the page content.
+func TestBoostedRequestGetsTheWholeDocument(t *testing.T) {
+	rd, err := New()
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	data := map[string]any{"Books": nil, "Quip": map[string]any{}, "Name": ""}
+
+	boosted := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("HX-Boosted", "true")
+	if err := rd.Page(boosted, req, "home", data); err != nil {
+		t.Fatalf("render boosted home: %v", err)
+	}
+	for _, want := range []string{"<title>", "Hovednavigasjon", "site-header"} {
+		if !strings.Contains(boosted.Body.String(), want) {
+			t.Errorf("boosted navigation is missing %q — a body swap needs the whole document", want)
+		}
+	}
+
+	fragment := httptest.NewRecorder()
+	req = httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("HX-Request", "true")
+	if err := rd.Page(fragment, req, "home", data); err != nil {
+		t.Fatalf("render htmx home: %v", err)
+	}
+	if strings.Contains(fragment.Body.String(), "Hovednavigasjon") {
+		t.Error("a plain htmx request should still get the page content only")
+	}
+}

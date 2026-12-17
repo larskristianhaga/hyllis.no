@@ -74,10 +74,10 @@ type homeData struct {
 	// fresh on every visit from the clock, the calendar and the visitor's
 	// own library. It is the zero Quip when there is nothing to say.
 	Quip quip.Quip
-	// Name is the visitor's display name, set only when they actually chose
-	// one at signup — the profile's display name falls back to their email
-	// when they didn't, and greeting someone by their own email isn't a
-	// greeting.
+	// Name is the visitor's display name, read from the access token's own
+	// user_metadata (auth.Claims.DisplayName) and set only when they
+	// actually chose one at signup — greeting someone by their own email
+	// isn't a greeting.
 	Name string
 }
 
@@ -218,13 +218,16 @@ func (h *handlers) home(w http.ResponseWriter, r *http.Request) {
 	// the fallback when we cannot read the library.
 	facts := quip.Facts{Now: now()}
 
-	if _, ok := auth.UserFromContext(r.Context()); !ok {
+	claims, ok := auth.UserFromContext(r.Context())
+	if !ok {
 		h.render.Page(w, r, "home", homeData{Quip: quip.Pick(facts, nil)})
 		return
 	}
 
-	data := homeData{Name: h.displayName(r)}
-	snapshot, err := h.shelf.Snapshot(r.Context(), userID(r), homeRecentLimit, facts.Now)
+	// The name comes out of the verified token (see auth.Claims), so the
+	// page costs one database read, not two.
+	data := homeData{Name: claims.DisplayName()}
+	snapshot, err := h.shelf.Snapshot(r.Context(), claims.UserID(), homeRecentLimit, facts.Now)
 	if err != nil {
 		h.log.Error("home: library snapshot failed", "error", err)
 	} else {
@@ -261,16 +264,6 @@ func quipFacts(now time.Time, st shelf.Stats) quip.Facts {
 		f.DaysSinceLastAdded = max(int(now.Sub(st.LastAdded).Hours()/24), 0)
 	}
 	return f
-}
-
-// displayName returns the visitor's chosen name, or "" both on lookup
-// failure and when they never set one (see homeData.Name).
-func (h *handlers) displayName(r *http.Request) string {
-	p, err := h.shelf.Profile(r.Context(), userID(r))
-	if err != nil || p.DisplayName == p.Email {
-		return ""
-	}
-	return p.DisplayName
 }
 
 // notFoundData backs the not_found page.
