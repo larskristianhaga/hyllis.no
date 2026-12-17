@@ -11,6 +11,11 @@
 #   fly secrets set -a hyllis-api REDIS_URL=... GOOGLE_BOOKS_API_KEY=... BOKTYVEN_API_KEY=...
 #   fly deploy -c fly.api.toml
 app = 'hyllis-api'
+# Amsterdam, where this app's Redis is. The web app sits in 'arn' (see
+# fly.toml) to be next to Supabase; this one has no database and every
+# lookup it answers goes through the cache, so it stays next to that
+# instead. Moving it to 'arn' without moving the Redis would make each
+# cache hit cross regions.
 primary_region = 'ams'
 
 [processes]

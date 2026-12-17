@@ -3,7 +3,19 @@
 # Google Books credentials — resolving a scanned ISBN goes to the lookup API
 # (fly.api.toml), reached over Fly's private network via Flycast.
 app = 'hyllis'
-primary_region = 'ams'
+# Stockholm, because that is where the Supabase project lives: the web app
+# reads Postgres on every page it renders, and from Amsterdam each of those
+# round trips cost ~20-25 ms where from here they cost ~1-2 ms. Stockholm is
+# also the closer of the two to Norwegian readers, so the browser's own round
+# trips get shorter as well. The lookup API stays in 'ams' with its Redis
+# (fly.api.toml); moving it here means moving that cache too, or every cache
+# hit pays the hop this change removes.
+#
+# This setting only decides where NEW machines are created. Machines that
+# are already running stay where they are until they are moved:
+#   fly machine clone <id> --region arn -a hyllis
+#   fly machine destroy <old-id> -a hyllis
+primary_region = 'arn'
 
 [processes]
   app = 'run-app web'
