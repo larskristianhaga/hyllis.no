@@ -14,6 +14,10 @@
 <div class="error-message" role="status">
   <p>Ingen bøker matcher «{{.Query}}».</p>
 </div>
+{{else if and .Total .Status}}
+<div class="error-message" role="status">
+  <p>Ingen bøker har denne lesestatusen.</p>
+</div>
 {{else if .Total}}
 <div class="error-message" role="status">
   <p>Ingen bøker har dette feltet utfylt.</p>

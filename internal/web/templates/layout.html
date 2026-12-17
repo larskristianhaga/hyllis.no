@@ -6,16 +6,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{{.Title}}</title>
   <meta name="description" content="Hyllis holder oversikt over bøkene du eier. Skann ISBN-strekkoden med kameraet, så henter vi tittel, forfatter og omslag automatisk.">
-  <meta name="theme-color" content="#7a4a2b">
+  <meta name="theme-color" content="#7a4a2b" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#2a211a" media="(prefers-color-scheme: dark)">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="hyllis">
   <meta property="og:locale" content="nb_NO">
   <meta property="og:title" content="{{.Title}}">
   <meta property="og:description" content="Skann. Lagre. Finn igjen. Din egen bokhylle, alltid tilgjengelig.">
+  {{- /* Absolute URLs, built from the request: a link shared from
+         hyllis.no, from the fly.dev address or from a laptop all preview
+         with the right host. */}}
+  {{with .CanonicalURL}}
+  <link rel="canonical" href="{{.}}">
+  <meta property="og:url" content="{{.}}">
+  {{end}}
+  {{with .OGImage}}
+  <meta property="og:image" content="{{.}}">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="hyllis – en tegnet bokhylle full av bokrygger">
+  <meta name="twitter:card" content="summary_large_image">
+  {{end}}
   <meta name="htmx-config" content='{"includeIndicatorStyles":false}'>
   <link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
   <link rel="stylesheet" href="{{asset "css/styles.css"}}">
-  <script src="https://unpkg.com/htmx.org@2.0.9"></script>
+  <script src="{{asset "js/htmx.min.js"}}"></script>
   <script src="{{asset "js/app.js"}}" defer></script>
 </head>
 <body>

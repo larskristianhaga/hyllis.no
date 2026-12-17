@@ -222,15 +222,20 @@ type libraryRow struct {
 	Entry *library.Entry
 }
 
-func (row libraryRow) item() Item {
-	status := row.Entry.Status
-	if !library.ValidStatus(status) {
-		status = library.StatusUnread
+// entryStatus is an entry's reading status, with anything unrecognised
+// (including the empty status older rows carry) read as unread.
+func entryStatus(e *library.Entry) string {
+	if library.ValidStatus(e.Status) {
+		return e.Status
 	}
+	return library.StatusUnread
+}
+
+func (row libraryRow) item() Item {
 	return Item{
 		ID:      row.Entry.ID,
 		AddedAt: row.Entry.AddedAt,
-		Status:  status,
+		Status:  entryStatus(row.Entry),
 		Notes:   row.Entry.Notes,
 		ShelfID: row.Entry.ShelfID,
 		Book:    *row.Book,
@@ -635,6 +640,9 @@ func normalizeListOptions(o ListOptions) ListOptions {
 	default:
 		o.Field = FieldAll
 	}
+	if !library.ValidStatus(o.Status) {
+		o.Status = StatusAny
+	}
 	switch o.Sort {
 	case SortNewest, SortOldest, SortTitle, SortAuthor:
 	default:
@@ -652,7 +660,8 @@ func normalizeListOptions(o ListOptions) ListOptions {
 
 // pageOf filters, sorts and paginates rows (newest-added-first) per opts.
 // Q fuzzily matches title, author and publisher together; Field is a wholly
-// separate, display-only filter (see ListOptions).
+// separate, display-only filter and Status a filter on the user's own
+// reading status (see ListOptions).
 func pageOf(rows []libraryRow, opts ListOptions) Page {
 	matches := make([]Item, 0, len(rows))
 	for _, row := range rows {
@@ -661,6 +670,9 @@ func pageOf(rows []libraryRow, opts ListOptions) Page {
 			continue
 		}
 		if !passesFieldFilter(b, opts.Field) {
+			continue
+		}
+		if opts.Status != StatusAny && entryStatus(row.Entry) != opts.Status {
 			continue
 		}
 		matches = append(matches, row.item())

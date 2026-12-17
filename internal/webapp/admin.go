@@ -58,7 +58,7 @@ func (h *handlers) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !h.admins.Allows(r) {
 			h.log.Warn("admin: refused", "path", r.URL.Path, "user", userID(r))
-			http.NotFound(w, r)
+			h.notFound(w, r)
 			return
 		}
 		next(w, r)

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="nb"><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    width: 1200px; height: 630px; overflow: hidden;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: linear-gradient(160deg, #efe7db 0%, #faf8f5 70%);
+    color: #201a14;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 72px 80px 0;
+  }
+  h1 { font-size: 132px; letter-spacing: -0.04em; line-height: 1; font-weight: 800; }
+  p { font-size: 40px; color: #6b6258; margin-top: 24px; line-height: 1.3; }
+  .shelf { margin: 0 -80px; }
+</style></head><body>
+  <div>
+    <h1>hyllis</h1>
+    <p>Skann strekkoden. Så står boka i hylla di.</p>
+  </div>
+  <svg class="shelf" width="1360" height="300" viewBox="0 0 1360 300" xmlns="http://www.w3.org/2000/svg">
+    <!-- Spines in the app's own millimetre proportions, sitting on the
+         shelf board the /shelves page draws. -->
+    <g id="spines"></g>
+    <rect x="0" y="262" width="1360" height="18" fill="#c9ad8d"/>
+  </svg>
+  <script>
+    // Deterministic pseudo-random so the card is reproducible.
+    let seed = 20261216;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const palette = ["#7a4a2b", "#a9683a", "#c9ad8d", "#8a5a0b", "#5d4030", "#b4740f", "#efe7db", "#9c7a56", "#6b4f3a", "#d9a273"];
+    let x = 0, out = "";
+    while (x < 1360) {
+      const w = 26 + Math.round(rnd() * 38);
+      const h = 150 + Math.round(rnd() * 108);
+      const fill = palette[Math.floor(rnd() * palette.length)];
+      out += `<rect x="${x + 3}" y="${262 - h}" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="#cbbda6" stroke-width="1.5"/>`;
+      x += w + 6;
+    }
+    document.getElementById("spines").innerHTML = out;
+  </script>
+</body></html>

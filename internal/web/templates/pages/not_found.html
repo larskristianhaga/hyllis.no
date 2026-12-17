@@ -1,0 +1,11 @@
+{{define "page"}}
+<section class="empty-state not-found">
+  <span class="empty-state__icon" aria-hidden="true">🔍</span>
+  <h1>Denne siden står ikke i noen hylle</h1>
+  <p>Vi fant ingenting på <code>{{.Path}}</code>. Kanskje adressen er skrevet feil, eller så er siden flyttet.</p>
+  <p class="not-found__links">
+    <a class="btn btn-primary" href="/">Til forsiden</a>
+    <a class="btn btn-secondary" href="/library">📖 Se biblioteket</a>
+  </p>
+</section>
+{{end}}

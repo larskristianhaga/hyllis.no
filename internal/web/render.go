@@ -10,10 +10,12 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/larskristianhaga/hyllis.no/internal/auth"
 	"github.com/larskristianhaga/hyllis.no/internal/book"
+	"github.com/larskristianhaga/hyllis.no/internal/library"
 )
 
 //go:embed templates
@@ -33,17 +35,19 @@ var pageNames = []string{
 	"login",
 	"register",
 	"admin",
+	"not_found",
 }
 
 // pageTitles are the per-page <title>s (before the " – hyllis" suffix).
 // Pages whose title depends on their data implement Titled instead.
 var pageTitles = map[string]string{
-	"scan":     "Skann bok",
-	"library":  "Bibliotek",
-	"shelves":  "Bokhyller",
-	"login":    "Logg inn",
-	"register": "Registrer deg",
-	"admin":    "Admin",
+	"scan":      "Skann bok",
+	"library":   "Bibliotek",
+	"shelves":   "Bokhyller",
+	"login":     "Logg inn",
+	"register":  "Registrer deg",
+	"admin":     "Admin",
+	"not_found": "Fant ikke siden",
 }
 
 // Titled can be implemented by a page's data to override pageTitles, e.g.
@@ -94,6 +98,18 @@ func httpsURL(u string) string {
 	return u
 }
 
+// coverURL turns a provider's cover link into one on our own origin, which
+// relays the image (webapp.cover → the lookup API → the provider). No
+// <img> may point straight at a bookshop: that would tell nine of them the
+// time, the IP and the exact book of everyone looking at their own shelf,
+// and the CSP (img-src 'self') blocks it anyway.
+func coverURL(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	return "/covers?url=" + url.QueryEscape(httpsURL(raw))
+}
+
 // assetVersion hashes every embedded static file so asset URLs change
 // exactly when their content does (and can then be cached "immutable").
 func assetVersion() string {
@@ -113,14 +129,15 @@ func assetVersion() string {
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
-func newFuncMap() template.FuncMap {
-	version := assetVersion()
+func newFuncMap(version string) template.FuncMap {
 	return template.FuncMap{
-		"initial":     initial,
-		"sourceLabel": sourceLabel,
-		"formatLabel": formatLabel,
-		"isActive":    isActive,
-		"https":       httpsURL,
+		"initial":       initial,
+		"sourceLabel":   sourceLabel,
+		"formatLabel":   formatLabel,
+		"languageLabel": languageLabel,
+		"statusLabel":   statusLabel,
+		"isActive":      isActive,
+		"cover":         coverURL,
 		// asset returns a cache-busted /static URL, e.g.
 		// {{asset "css/styles.css"}} -> /static/css/styles.css?v=<hash>.
 		"asset": func(path string) string {
@@ -179,16 +196,32 @@ var formatLabels = map[string]string{
 // told us what the binding is.
 func formatLabel(format string) string { return formatLabels[format] }
 
+// statusLabels name the reading statuses a book card marks. Unread is
+// deliberately absent: it is the status a book is added with, so labelling
+// it would put a badge on nearly every card and tell the reader nothing.
+var statusLabels = map[string]string{
+	library.StatusReading: "Leser nå",
+	library.StatusRead:    "Lest",
+}
+
+// statusLabel returns the badge text for a reading status, or "" for one
+// that gets no badge.
+func statusLabel(status string) string { return statusLabels[status] }
+
 // Renderer renders full pages (wrapped in the shared layout) and standalone
 // HTMX partials from the embedded templates.
 type Renderer struct {
 	pages    map[string]*template.Template
 	partials *template.Template
+	// version is assetVersion()'s content hash, kept so absolute asset
+	// URLs (the link preview image) can be built outside the templates.
+	version string
 }
 
 // New parses all templates and returns a ready-to-use Renderer.
 func New() (*Renderer, error) {
-	base, err := template.New("base").Funcs(newFuncMap()).ParseFS(templatesFS, "templates/partials/*.html")
+	version := assetVersion()
+	base, err := template.New("base").Funcs(newFuncMap(version)).ParseFS(templatesFS, "templates/partials/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parse partials: %w", err)
 	}
@@ -206,7 +239,7 @@ func New() (*Renderer, error) {
 		pages[name] = clone
 	}
 
-	return &Renderer{pages: pages, partials: base}, nil
+	return &Renderer{pages: pages, partials: base, version: version}, nil
 }
 
 // isHTMXRequest reports whether r was issued by htmx (hx-get/hx-post/htmx.ajax
@@ -234,7 +267,28 @@ type layoutData struct {
 	Title         string
 	// Path is the request path, used to mark the active nav item.
 	Path string
-	Page any
+	// CanonicalURL and OGImage are absolute URLs for the sharing tags.
+	// They are built from the request rather than a configured domain, so
+	// a link shared from hyllis.no, from the fly.dev address or from a
+	// laptop all preview correctly. Both are "" when the request carries
+	// no Host, which only happens in tests.
+	CanonicalURL string
+	OGImage      string
+	Page         any
+}
+
+// requestOrigin is the absolute "scheme://host" the browser used to reach
+// us. Fly terminates TLS at its proxy and forwards plain HTTP, so the
+// scheme comes from X-Forwarded-Proto when there is no local TLS.
+func requestOrigin(r *http.Request) string {
+	if r.Host == "" {
+		return ""
+	}
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
 }
 
 // PageWithStatus renders the named page like Page, but with an explicit
@@ -254,12 +308,17 @@ func (rd *Renderer) PageWithStatus(w http.ResponseWriter, r *http.Request, name 
 		return tmpl.ExecuteTemplate(w, "page", data)
 	}
 	_, authenticated := auth.UserFromContext(r.Context())
-	return tmpl.ExecuteTemplate(w, "layout", layoutData{
+	ld := layoutData{
 		Authenticated: authenticated,
 		Title:         pageTitle(name, data),
 		Path:          r.URL.Path,
 		Page:          data,
-	})
+	}
+	if origin := requestOrigin(r); origin != "" {
+		ld.CanonicalURL = origin + r.URL.Path
+		ld.OGImage = origin + "/static/og.png?v=" + rd.version
+	}
+	return tmpl.ExecuteTemplate(w, "layout", ld)
 }
 
 // Partial renders the named partial directly, with no layout wrapper. It is
@@ -280,4 +339,47 @@ func (rd *Renderer) StaticFS() fs.FS {
 		panic(err)
 	}
 	return sub
+}
+
+// languageLabels maps the language values providers report to Norwegian
+// display names. Providers disagree on the vocabulary — Google Books sends
+// ISO 639-1 ("no", "en"), NB and Open Library the three-letter ISO 639-2
+// codes ("nob", "eng"), and the Norwegian bookshops their own words
+// ("Bokmål") — so the map holds every spelling we have seen for a language
+// rather than one canonical code per language.
+var languageLabels = map[string]string{
+	"no": "Norsk", "nor": "Norsk", "norsk": "Norsk",
+	"nb": "Norsk (bokmål)", "nob": "Norsk (bokmål)", "bokmål": "Norsk (bokmål)", "bokmal": "Norsk (bokmål)",
+	"nn": "Norsk (nynorsk)", "nno": "Norsk (nynorsk)", "nynorsk": "Norsk (nynorsk)",
+	"en": "Engelsk", "eng": "Engelsk", "english": "Engelsk",
+	"da": "Dansk", "dan": "Dansk",
+	"sv": "Svensk", "swe": "Svensk",
+	"is": "Islandsk", "isl": "Islandsk", "ice": "Islandsk",
+	"fi": "Finsk", "fin": "Finsk",
+	"de": "Tysk", "ger": "Tysk", "deu": "Tysk",
+	"fr": "Fransk", "fre": "Fransk", "fra": "Fransk",
+	"es": "Spansk", "spa": "Spansk",
+	"it": "Italiensk", "ita": "Italiensk",
+	"nl": "Nederlandsk", "dut": "Nederlandsk", "nld": "Nederlandsk",
+	"pl": "Polsk", "pol": "Polsk",
+	"ru": "Russisk", "rus": "Russisk",
+	"se": "Nordsamisk", "sme": "Nordsamisk",
+	"la": "Latin", "lat": "Latin",
+	"mul": "Flere språk",
+}
+
+// languageLabel returns a reader-friendly name for a book's language. An
+// unknown value is passed through with its first letter capitalised: it is
+// more likely to be a provider's own word for a language we have no code
+// for than noise, and showing it beats hiding the field.
+func languageLabel(language string) string {
+	language = strings.TrimSpace(language)
+	if language == "" {
+		return ""
+	}
+	if label, ok := languageLabels[strings.ToLower(language)]; ok {
+		return label
+	}
+	r := []rune(language)
+	return strings.ToUpper(string(r[0])) + string(r[1:])
 }
