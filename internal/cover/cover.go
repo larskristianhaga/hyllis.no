@@ -10,10 +10,11 @@
 // <img> at its own origin and relays through here.
 //
 // Fetching URLs that come from elsewhere is server-side request forgery
-// waiting to happen, so Proxy only ever connects to public IP addresses
-// (checked after DNS resolution, on redirects too), only over HTTPS, and
-// only accepts a short list of raster image types back — never SVG, which
-// can carry script and would run on our own origin.
+// waiting to happen, so every outbound request goes through
+// internal/safefetch: HTTPS only, publicly routable addresses only, few
+// redirects. On top of that, Proxy accepts only a short list of raster
+// image types back — never SVG, which can carry script and would run on
+// our own origin.
 package cover
 
 import (
@@ -24,16 +25,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
-	"syscall"
 	"time"
 
 	"golang.org/x/sync/singleflight"
 
 	"github.com/larskristianhaga/hyllis.no/internal/api"
+	"github.com/larskristianhaga/hyllis.no/internal/safefetch"
 )
 
 // Errors Fetch returns. Everything else is an internal failure.
@@ -64,7 +64,6 @@ const (
 	missTTL = 24 * time.Hour
 
 	fetchTimeout = 10 * time.Second
-	maxRedirects = 3
 )
 
 // allowedTypes are the image types we serve. SVG is deliberately absent:
@@ -99,99 +98,7 @@ type Proxy struct {
 
 // New builds a Proxy. store may be NoopStore{} to run without a cache.
 func New(store Store, log *slog.Logger) *Proxy {
-	return &Proxy{http: newClient(), store: store, log: log}
-}
-
-// newClient builds the HTTP client used for every outbound image fetch.
-// Two things make it different from a default client: it refuses to
-// connect to any address that isn't publicly routable, and it will not
-// follow a redirect off HTTPS or more than a few hops.
-//
-// The address check sits in the dialer's Control hook, which runs after
-// DNS resolution with the IP actually about to be dialled. That is the
-// only place it can be correct: checking the hostname would miss a name
-// that resolves to 127.0.0.1 or to Fly's private 6PN network, and the hook
-// runs again for every redirect and every address in a multi-homed name.
-func newClient() *http.Client {
-	dialer := &net.Dialer{
-		Timeout:   5 * time.Second,
-		KeepAlive: 30 * time.Second,
-		Control: func(network, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return fmt.Errorf("%w: %s", ErrInvalidURL, address)
-			}
-			ip := net.ParseIP(host)
-			if ip == nil || !publicIP(ip) {
-				return fmt.Errorf("%w: refusing to connect to %s", ErrInvalidURL, address)
-			}
-			return nil
-		},
-	}
-	return &http.Client{
-		Timeout: fetchTimeout,
-		Transport: &http.Transport{
-			// No Proxy: a proxy would do the connecting, and the address
-			// check above would be checking the proxy instead of the host.
-			DialContext:         dialer.DialContext,
-			MaxIdleConnsPerHost: 4,
-			IdleConnTimeout:     60 * time.Second,
-			ForceAttemptHTTP2:   true,
-		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxRedirects {
-				return fmt.Errorf("%w: too many redirects", ErrInvalidURL)
-			}
-			if req.URL.Scheme != "https" {
-				return fmt.Errorf("%w: redirect to %s", ErrInvalidURL, req.URL.Scheme)
-			}
-			return nil
-		},
-	}
-}
-
-// publicIP reports whether ip is one we are willing to connect to: a
-// globally routable address, and not any of the ranges that would let a
-// crafted cover URL reach something inside our own network.
-func publicIP(ip net.IP) bool {
-	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsPrivate() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsInterfaceLocalMulticast() {
-		return false
-	}
-	// Carrier-grade NAT (100.64.0.0/10) is not covered by IsPrivate.
-	if v4 := ip.To4(); v4 != nil && v4[0] == 100 && v4[1]&0xc0 == 64 {
-		return false
-	}
-	// IPv4-mapped IPv6 (::ffff:127.0.0.1) hides a v4 address the checks
-	// above would otherwise read as a plain v6 one.
-	if v4 := ip.To4(); v4 != nil && !ip.Equal(v4) {
-		return publicIP(v4)
-	}
-	return true
-}
-
-// Normalize turns a provider's cover URL into the exact URL we fetch, or
-// "" if we will not fetch it at all. http:// is upgraded rather than
-// rejected: Google Books still hands out plain-http thumbnail links.
-func Normalize(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return ""
-	}
-	switch u.Scheme {
-	case "https":
-	case "http":
-		u.Scheme = "https"
-	default:
-		return ""
-	}
-	u.Fragment = ""
-	return u.String()
+	return &Proxy{http: safefetch.NewClient(fetchTimeout), store: store, log: log}
 }
 
 // cacheKey namespaces one cover in Redis. The URL is hashed rather than
@@ -206,7 +113,7 @@ func cacheKey(normalized string) string {
 // otherwise from the provider, which is then cached. Concurrent calls for
 // the same URL share one fetch.
 func (p *Proxy) Fetch(ctx context.Context, rawURL string) (*api.Image, error) {
-	normalized := Normalize(rawURL)
+	normalized := safefetch.NormalizeHTTPS(rawURL)
 	if normalized == "" {
 		return nil, ErrInvalidURL
 	}
@@ -254,7 +161,9 @@ func (p *Proxy) fetch(ctx context.Context, normalized string) (*api.Image, error
 
 	resp, err := p.http.Do(req)
 	if err != nil {
-		if errors.Is(err, ErrInvalidURL) {
+		// safefetch refused to go where the URL pointed; that is a bad
+		// URL, not a provider that is down.
+		if errors.Is(err, safefetch.ErrRefused) {
 			return nil, ErrInvalidURL
 		}
 		return nil, fmt.Errorf("cover: get %s: %w", redactURL(normalized), err)

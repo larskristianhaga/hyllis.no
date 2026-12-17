@@ -18,6 +18,7 @@ import (
 
 	"github.com/larskristianhaga/hyllis.no/internal/book"
 	"github.com/larskristianhaga/hyllis.no/internal/palette"
+	"github.com/larskristianhaga/hyllis.no/internal/safefetch"
 )
 
 // Colorist turns the URL of a cover picture into the colours it is mostly
@@ -44,6 +45,13 @@ const (
 
 // HTTPColorist reads cover pictures over HTTP and runs them through
 // internal/palette.
+//
+// The URL it is handed came out of a provider's JSON, so it is fetched
+// through internal/safefetch rather than a plain client: HTTPS only, and
+// only to publicly routable addresses. Without that, a provider that
+// returned http://169.254.169.254/ or an address on the private network
+// the API runs in would have the API fetch it — with reachability the
+// server has and the reader does not.
 type HTTPColorist struct {
 	client   *http.Client
 	maxBytes int64
@@ -52,15 +60,20 @@ type HTTPColorist struct {
 // NewHTTPColorist builds a Colorist with sensible timeouts.
 func NewHTTPColorist() *HTTPColorist {
 	return &HTTPColorist{
-		client:   &http.Client{Timeout: defaultColorBudget},
+		client:   safefetch.NewClient(defaultColorBudget),
 		maxBytes: maxImageBytes,
 	}
 }
 
-// Colors fetches the picture at url and returns its dominant colours. A
+// Colors fetches the picture at rawURL and returns its dominant colours. A
 // picture that cannot be fetched or decoded returns an error; callers treat
 // that as "no colours", never as a failed lookup.
-func (c *HTTPColorist) Colors(ctx context.Context, url string) ([]string, error) {
+func (c *HTTPColorist) Colors(ctx context.Context, rawURL string) ([]string, error) {
+	url := safefetch.NormalizeHTTPS(rawURL)
+	if url == "" {
+		return nil, fmt.Errorf("lookup: fetch image: %w", safefetch.ErrRefused)
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("lookup: build image request: %w", err)
