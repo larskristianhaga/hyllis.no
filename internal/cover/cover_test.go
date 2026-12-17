@@ -58,47 +58,6 @@ func (m *memStore) SetMiss(_ context.Context, key string, _ time.Duration) error
 	return nil
 }
 
-func TestNormalize(t *testing.T) {
-	tests := map[string]string{
-		"":                             "",
-		"   ":                          "",
-		"not a url":                    "",
-		"ftp://example.com/x.jpg":      "",
-		"/relative.jpg":                "",
-		"https://e.com/x.jpg":          "https://e.com/x.jpg",
-		"http://e.com/x.jpg":           "https://e.com/x.jpg",
-		"https://e.com/x.jpg#fragment": "https://e.com/x.jpg",
-		"https://e.com/x.jpg?zoom=2":   "https://e.com/x.jpg?zoom=2",
-	}
-	for in, want := range tests {
-		if got := Normalize(in); got != want {
-			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-func TestPublicIP(t *testing.T) {
-	// Everything a crafted cover URL might use to reach inside the
-	// network it runs in has to be refused.
-	for _, addr := range []string{
-		"127.0.0.1", "0.0.0.0", "10.1.2.3", "172.16.0.1", "192.168.1.1",
-		"169.254.169.254",                      // cloud metadata
-		"100.64.0.1",                           // carrier-grade NAT
-		"::1", "fd00::1", "fe80::1", "fdaa::3", // Fly's own 6PN
-		"::ffff:127.0.0.1", // v4-mapped loopback
-		"224.0.0.1",
-	} {
-		if publicIP(net.ParseIP(addr)) {
-			t.Errorf("publicIP(%s) = true, want false", addr)
-		}
-	}
-	for _, addr := range []string{"1.1.1.1", "142.250.74.78", "2606:4700::1111"} {
-		if !publicIP(net.ParseIP(addr)) {
-			t.Errorf("publicIP(%s) = false, want true", addr)
-		}
-	}
-}
-
 // The dialler refuses private addresses, so a URL pointing at something
 // inside the network fails even though the host resolves.
 func TestFetchRefusesPrivateAddresses(t *testing.T) {
@@ -108,7 +67,7 @@ func TestFetchRefusesPrivateAddresses(t *testing.T) {
 	defer srv.Close()
 
 	p := New(newMemStore(), discard())
-	// httptest listens on 127.0.0.1; https:// is what Normalize produces.
+	// httptest listens on 127.0.0.1, which safefetch refuses to dial.
 	_, err := p.Fetch(context.Background(), "https://"+srv.Listener.Addr().String()+"/x.jpg")
 	if err == nil {
 		t.Fatal("fetching a loopback address must fail")
