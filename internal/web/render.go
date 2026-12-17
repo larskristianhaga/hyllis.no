@@ -260,11 +260,31 @@ func isBoostedRequest(r *http.Request) bool {
 	return r.Header.Get("HX-Boosted") == "true"
 }
 
-// Page renders the named page with a 200 status. Plain requests and boosted
-// navigations get the full HTML5 document (layout + page content); other
-// HTMX requests (HX-Request header present) get just the page's inner
-// content, without the surrounding <html>/<head>/nav shell, so htmx can
-// swap it into the DOM.
+// isHistoryRestoreRequest reports whether r is htmx putting a page back
+// after Back or Forward, because its own history cache (localStorage, ten
+// pages) didn't have it. htmx marks those with HX-History-Restore-Request
+// and — with historyRestoreAsHxRequest on, as it is by default — with
+// HX-Request too, but never with HX-Boosted. It then swaps the answer into
+// the <body> exactly like a boosted navigation, so it needs the whole
+// document: answered with a bare fragment, the page comes back without its
+// header and with the previous page's <title> left in the tab.
+func isHistoryRestoreRequest(r *http.Request) bool {
+	return r.Header.Get("HX-History-Restore-Request") == "true"
+}
+
+// wantsWholeDocument reports whether r must be answered with the full HTML5
+// document rather than just the page's content: every plain request, plus
+// the two kinds of htmx request that swap the <body> (a boosted navigation
+// and a history restore).
+func wantsWholeDocument(r *http.Request) bool {
+	return !isHTMXRequest(r) || isBoostedRequest(r) || isHistoryRestoreRequest(r)
+}
+
+// Page renders the named page with a 200 status. Plain requests, boosted
+// navigations and history restores get the full HTML5 document (layout +
+// page content); other HTMX requests (HX-Request header present) get just
+// the page's inner content, without the surrounding <html>/<head>/nav
+// shell, so htmx can swap it into the DOM.
 func (rd *Renderer) Page(w http.ResponseWriter, r *http.Request, name string, data any) error {
 	return rd.PageWithStatus(w, r, name, http.StatusOK, data)
 }
@@ -316,7 +336,7 @@ func (rd *Renderer) PageWithStatus(w http.ResponseWriter, r *http.Request, name 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 
-	if isHTMXRequest(r) && !isBoostedRequest(r) {
+	if !wantsWholeDocument(r) {
 		return tmpl.ExecuteTemplate(w, "page", data)
 	}
 	_, authenticated := auth.UserFromContext(r.Context())

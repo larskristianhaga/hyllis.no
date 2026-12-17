@@ -176,12 +176,15 @@ func TestTemplatesParseAndRender(t *testing.T) {
 	}
 }
 
-// TestBoostedRequestGetsTheWholeDocument covers the one htmx request that
-// must not be answered with a bare fragment: an hx-boost'ed navigation
-// swaps the <body>, so it needs the header, the navigation and a fresh
-// <title> — htmx picks the title out of the response itself. A plain
-// HX-Request (an hx-get for a fragment) still gets just the page content.
-func TestBoostedRequestGetsTheWholeDocument(t *testing.T) {
+// TestBodySwappingRequestsGetTheWholeDocument covers the two htmx requests
+// that must not be answered with a bare fragment, because htmx swaps both
+// into the <body>: an hx-boost'ed navigation, and a history restore after
+// Back or Forward when htmx's own cache missed. Both need the header, the
+// navigation and a fresh <title> — htmx picks the title out of the response
+// itself, so a fragment leaves the previous page's title in the tab. A
+// plain HX-Request (an hx-get for a fragment) still gets just the page
+// content.
+func TestBodySwappingRequestsGetTheWholeDocument(t *testing.T) {
 	rd, err := New()
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -189,21 +192,31 @@ func TestBoostedRequestGetsTheWholeDocument(t *testing.T) {
 
 	data := map[string]any{"Books": nil, "Quip": map[string]any{}, "Name": ""}
 
-	boosted := httptest.NewRecorder()
-	req := httptest.NewRequest("GET", "/", nil)
-	req.Header.Set("HX-Request", "true")
-	req.Header.Set("HX-Boosted", "true")
-	if err := rd.Page(boosted, req, "home", data); err != nil {
-		t.Fatalf("render boosted home: %v", err)
+	// htmx marks a restore with HX-History-Restore-Request, and (with
+	// historyRestoreAsHxRequest, which is on by default) HX-Request on top
+	// of it — but never HX-Boosted.
+	swaps := map[string]map[string]string{
+		"boosted navigation": {"HX-Request": "true", "HX-Boosted": "true"},
+		"history restore":    {"HX-Request": "true", "HX-History-Restore-Request": "true"},
 	}
-	for _, want := range []string{"<title>", "Hovednavigasjon", "site-header"} {
-		if !strings.Contains(boosted.Body.String(), want) {
-			t.Errorf("boosted navigation is missing %q — a body swap needs the whole document", want)
+	for name, headers := range swaps {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/", nil)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		if err := rd.Page(rec, req, "home", data); err != nil {
+			t.Fatalf("render home for %s: %v", name, err)
+		}
+		for _, want := range []string{"<title>", "Hovednavigasjon", "site-header"} {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("%s is missing %q — a body swap needs the whole document", name, want)
+			}
 		}
 	}
 
 	fragment := httptest.NewRecorder()
-	req = httptest.NewRequest("GET", "/", nil)
+	req := httptest.NewRequest("GET", "/", nil)
 	req.Header.Set("HX-Request", "true")
 	if err := rd.Page(fragment, req, "home", data); err != nil {
 		t.Fatalf("render htmx home: %v", err)
